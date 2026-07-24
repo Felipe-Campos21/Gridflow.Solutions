@@ -602,6 +602,7 @@ class GridFlowApp {
   async selecionarEmpresa(empresa) {
     this.empresaSelecionada = empresa;
     this._filtroPrazo = '';
+    this._filtroPrazoFiliais = '';
     try { this.filiais = await this.api(`/api/empresas/${empresa.id}/filiais`); }
     catch { this.filiais = []; }
 
@@ -1269,6 +1270,10 @@ class GridFlowApp {
         return { ...f, ok, total, pct, okIds, naIds };
       });
 
+      this._filiaisGruposAll = grupos;
+      this._filiaisHabilitadas = habilitadas;
+      this._filiaisDataCache = filiaisData;
+
       const gi = this._gruposIntegrados;
       return `
         <div class="card" style="padding:0;overflow:hidden">
@@ -1292,47 +1297,134 @@ class GridFlowApp {
             <span style="font-size:0.72rem;color:#718096">(registrados na matriz — valem para todas as filiais):</span>
             ${gi.map(g => `<span style="background:#ebf8ff;color:#2b6cb0;padding:2px 10px;border-radius:10px;font-size:0.74rem;font-weight:600">${g}</span>`).join('')}
           </div>` : ''}
+          <div id="filiais-prazo-filter" style="padding:10px 20px 0 20px"></div>
           <div id="filiais-lista" style="max-height:calc(100vh - 240px);overflow-y:auto">
-            ${filiaisData.map(f => {
-              const cor = f.pct === 100 ? '#27ae60' : f.pct >= 50 ? '#e67e22' : '#e74c3c';
-              return `
-                <div class="filial-bloco" data-filial-id="${f.id}">
-                  <div class="filial-header" style="display:flex;align-items:center;gap:10px;padding:12px 20px;cursor:pointer;border-bottom:1px solid #f0f0f0">
-                    <span class="filial-arrow" style="color:#a0aec0;font-size:0.7rem;transition:transform .2s;flex-shrink:0">▶</span>
-                    <div style="flex:1;min-width:0">
-                      <span style="font-weight:600;font-size:0.85rem">${f.nome}</span>
-                      ${f.codigo_interno ? `<span style="margin-left:8px;background:#edf2f7;color:#4a5568;padding:1px 7px;border-radius:4px;font-size:0.72rem;font-weight:700">${f.codigo_interno}</span>` : ''}
-                    </div>
-                    <span class="filial-pct-badge" style="background:${f.pct===100?'#f0fff4':'#fff5f5'};color:${cor};border:1px solid ${f.pct===100?'#9ae6b4':'#fed7d7'};padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700;white-space:nowrap;flex-shrink:0">
-                      ${f.pct}% (${f.ok}/${f.total})
-                    </span>
-                  </div>
-                  <div class="filial-body" style="display:none;padding:14px 20px;background:#fafafa;border-bottom:1px solid #f0f0f0">
-                    ${grupos.map(grupo => {
-                      const atvsGrupo = habilitadas.filter(a => (a.grupo || 'Geral') === grupo);
-                      return `
-                        <div style="margin-bottom:14px">
-                          <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#718096;margin-bottom:6px;letter-spacing:.05em">${grupo}</div>
-                          <div class="atividades-grid">
-                            ${atvsGrupo.map(a => `
-                              <button class="atividade-btn filial-atv-btn ${f.okIds.has(a.atividade_id)?'concluida':f.naIds.has(a.atividade_id)?'na':''}"
-                                data-id="${a.atividade_id}"
-                                data-empresa-id="${f.id}"
-                                data-nome="${a.nome.replace(/"/g,'&quot;')}"
-                                data-grupo="${a.grupo||'Geral'}"
-                                data-status="${f.okIds.has(a.atividade_id)?'OK':f.naIds.has(a.atividade_id)?'NA':''}">
-                                <span class="btn-codigo">${a.codigo||''}</span>${a.nome}
-                              </button>`).join('')}
-                          </div>
-                        </div>`;
-                    }).join('')}
-                  </div>
-                </div>`;
-            }).join('')}
+            ${this._filiaisListaHtml()}
           </div>
           </div>
         </div>`;
     } catch (e) { return `<div class="loading">Erro ao carregar filiais: ${e.message}</div>`; }
+  }
+
+  // Prazo efetivo de uma atividade para uma empresa (considera exceção de regime tributário)
+  _prazoEfetivoFilial(grupo, atividadeId, regime) {
+    const cfg = this._carregarGruposConfig();
+    const regimesCfg = this._carregarAtividadeRegimes();
+    const excecao = (regimesCfg[String(atividadeId)] || []).find(ex => ex.regime === regime);
+    return excecao ? excecao.prazo : (cfg[grupo]?.prazo || '');
+  }
+
+  _filiaisListaHtml() {
+    const grupos = this._filiaisGruposAll || [];
+    const habilitadas = this._filiaisHabilitadas || [];
+    const filiaisData = this._filiaisDataCache || [];
+    const filtro = this._filtroPrazoFiliais;
+
+    return filiaisData.map(f => {
+      const cor = f.pct === 100 ? '#27ae60' : f.pct >= 50 ? '#e67e22' : '#e74c3c';
+      const gruposFiltrados = grupos
+        .map(grupo => {
+          let atvsGrupo = habilitadas.filter(a => (a.grupo || 'Geral') === grupo);
+          if (filtro) atvsGrupo = atvsGrupo.filter(a => this._prazoEfetivoFilial(grupo, a.atividade_id, f.regime_tributario || '') === filtro);
+          return [grupo, atvsGrupo];
+        })
+        .filter(([, atvs]) => atvs.length > 0);
+      return `
+        <div class="filial-bloco" data-filial-id="${f.id}">
+          <div class="filial-header" style="display:flex;align-items:center;gap:10px;padding:12px 20px;cursor:pointer;border-bottom:1px solid #f0f0f0">
+            <span class="filial-arrow" style="color:#a0aec0;font-size:0.7rem;transition:transform .2s;flex-shrink:0">▶</span>
+            <div style="flex:1;min-width:0">
+              <span style="font-weight:600;font-size:0.85rem">${f.nome}</span>
+              ${f.codigo_interno ? `<span style="margin-left:8px;background:#edf2f7;color:#4a5568;padding:1px 7px;border-radius:4px;font-size:0.72rem;font-weight:700">${f.codigo_interno}</span>` : ''}
+            </div>
+            <span class="filial-pct-badge" style="background:${f.pct===100?'#f0fff4':'#fff5f5'};color:${cor};border:1px solid ${f.pct===100?'#9ae6b4':'#fed7d7'};padding:3px 10px;border-radius:20px;font-size:0.75rem;font-weight:700;white-space:nowrap;flex-shrink:0">
+              ${f.pct}% (${f.ok}/${f.total})
+            </span>
+          </div>
+          <div class="filial-body" style="display:none;padding:14px 20px;background:#fafafa;border-bottom:1px solid #f0f0f0">
+            ${gruposFiltrados.length ? gruposFiltrados.map(([grupo, atvsGrupo]) => `
+              <div style="margin-bottom:14px">
+                <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:#718096;margin-bottom:6px;letter-spacing:.05em">${grupo}</div>
+                <div class="atividades-grid">
+                  ${atvsGrupo.map(a => `
+                    <button class="atividade-btn filial-atv-btn ${f.okIds.has(a.atividade_id)?'concluida':f.naIds.has(a.atividade_id)?'na':''}"
+                      data-id="${a.atividade_id}"
+                      data-empresa-id="${f.id}"
+                      data-nome="${a.nome.replace(/"/g,'&quot;')}"
+                      data-grupo="${a.grupo||'Geral'}"
+                      data-status="${f.okIds.has(a.atividade_id)?'OK':f.naIds.has(a.atividade_id)?'NA':''}">
+                      <span class="btn-codigo">${a.codigo||''}</span>${a.nome}
+                    </button>`).join('')}
+                </div>
+              </div>`).join('') : `<div class="atividades-vazio" style="padding:4px 0">Nenhuma atividade com prazo "${filtro}"</div>`}
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  _renderFiliaisPrazoFiltro() {
+    const filterEl = document.getElementById('filiais-prazo-filter');
+    if (!filterEl) return;
+    const grupos = this._filiaisGruposAll || [];
+    const habilitadas = this._filiaisHabilitadas || [];
+    const filiaisData = this._filiaisDataCache || [];
+
+    const prazosSet = new Set();
+    filiaisData.forEach(f => {
+      grupos.forEach(grupo => {
+        habilitadas.filter(a => (a.grupo || 'Geral') === grupo).forEach(a => {
+          const p = this._prazoEfetivoFilial(grupo, a.atividade_id, f.regime_tributario || '');
+          if (p) prazosSet.add(p);
+        });
+      });
+    });
+    const prazosPresentes = [...prazosSet].sort();
+    if (!prazosPresentes.length) { filterEl.innerHTML = ''; return; }
+
+    const btnStyle = (ativo) => `
+      padding:5px 14px;border-radius:20px;font-size:0.78rem;font-weight:600;cursor:pointer;border:1px solid;
+      ${ativo
+        ? 'background:#2b6cb0;color:#fff;border-color:#2b6cb0;'
+        : 'background:#f0f4f8;color:#4a5568;border-color:#e2e8f0;'}`;
+
+    filterEl.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <button class="prazo-btn-filiais" data-prazo="" style="${btnStyle(!this._filtroPrazoFiliais)}">Todos</button>
+        ${prazosPresentes.map(p =>
+          `<button class="prazo-btn-filiais" data-prazo="${p}" style="${btnStyle(this._filtroPrazoFiliais === p)}">${p}</button>`
+        ).join('')}
+      </div>`;
+
+    filterEl.querySelectorAll('.prazo-btn-filiais').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this._filtroPrazoFiliais = btn.dataset.prazo;
+        this._renderFiliaisPrazoFiltro();
+        this._atualizarFiliaisLista();
+      });
+    });
+  }
+
+  _atualizarFiliaisLista() {
+    const lista = document.getElementById('filiais-lista');
+    if (!lista) return;
+    lista.innerHTML = this._filiaisListaHtml();
+    this._configurarEventosFiliaisLista();
+  }
+
+  _configurarEventosFiliaisLista() {
+    document.querySelectorAll('.filial-header').forEach(header => {
+      header.addEventListener('click', () => {
+        const bloco = header.closest('.filial-bloco');
+        const body  = bloco.querySelector('.filial-body');
+        const arrow = header.querySelector('.filial-arrow');
+        const open  = body.style.display !== 'none';
+        body.style.display  = open ? 'none' : 'block';
+        arrow.style.transform = open ? '' : 'rotate(90deg)';
+      });
+    });
+
+    document.querySelectorAll('.filial-atv-btn').forEach(btn =>
+      btn.addEventListener('click', () => this.abrirModalAtividade(btn, parseInt(btn.dataset.empresaId))));
   }
 
   configurarEventosFiliais(matrizId) {
@@ -1347,19 +1439,8 @@ class GridFlowApp {
       });
     }
 
-    document.querySelectorAll('.filial-header').forEach(header => {
-      header.addEventListener('click', () => {
-        const bloco = header.closest('.filial-bloco');
-        const body  = bloco.querySelector('.filial-body');
-        const arrow = header.querySelector('.filial-arrow');
-        const open  = body.style.display !== 'none';
-        body.style.display  = open ? 'none' : 'block';
-        arrow.style.transform = open ? '' : 'rotate(90deg)';
-      });
-    });
-
-    document.querySelectorAll('.filial-atv-btn').forEach(btn =>
-      btn.addEventListener('click', () => this.abrirModalAtividade(btn, parseInt(btn.dataset.empresaId))));
+    this._renderFiliaisPrazoFiltro();
+    this._configurarEventosFiliaisLista();
 
     document.getElementById('btn-sincronizar-filiais')?.addEventListener('click', async () => {
       if (!this.usuario) { alert('Selecione um usuário primeiro'); return; }
