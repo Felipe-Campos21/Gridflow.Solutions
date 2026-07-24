@@ -434,7 +434,7 @@ class GridFlowApp {
       // Atualiza apenas os labels de período visíveis no DOM
       document.querySelectorAll('[data-periodo-label]').forEach(el => el.textContent = this.periodo);
       // Recarrega dados para o novo período sem destruir a empresa selecionada
-      await Promise.all([this.carregarAtividades(), this.carregarHistorico(), this.carregarNota()]);
+      await Promise.all([this.carregarAtividades(), this.carregarHistorico(), this.carregarNota(), this._recarregarFiliaisPeriodo()]);
     } else {
       await this.renderizarConteudo();
     }
@@ -1407,8 +1407,46 @@ class GridFlowApp {
   _atualizarFiliaisLista() {
     const lista = document.getElementById('filiais-lista');
     if (!lista) return;
+    // Preserva quais blocos de filial estavam abertos antes de recriar o HTML
+    const abertos = new Set(
+      [...lista.querySelectorAll('.filial-bloco')]
+        .filter(b => b.querySelector('.filial-body')?.style.display === 'block')
+        .map(b => b.dataset.filialId)
+    );
     lista.innerHTML = this._filiaisListaHtml();
     this._configurarEventosFiliaisLista();
+    lista.querySelectorAll('.filial-bloco').forEach(bloco => {
+      if (!abertos.has(bloco.dataset.filialId)) return;
+      const body  = bloco.querySelector('.filial-body');
+      const arrow = bloco.querySelector('.filial-arrow');
+      if (body) body.style.display = 'block';
+      if (arrow) arrow.style.transform = 'rotate(90deg)';
+    });
+  }
+
+  // Recarrega o histórico das filiais para o período atual sem fechar os blocos já abertos
+  async _recarregarFiliaisPeriodo() {
+    if (!this.filiais || !this.filiais.length) return;
+    const habilitadas = this._filiaisHabilitadas || [];
+    try {
+      const historicoFiliais = await Promise.all(
+        this.filiais.map(f =>
+          this.api(`/api/historico?empresa_id=${f.id}&periodo=${encodeURIComponent(this.periodo)}`).catch(() => []))
+      );
+      this._historicoFiliais = {};
+      this._filiaisDataCache = this.filiais.map((f, i) => {
+        const hist = historicoFiliais[i] || [];
+        this._historicoFiliais[f.id] = {};
+        hist.forEach(h => { this._historicoFiliais[f.id][h.atividade_id] = h; });
+        const ok = hist.filter(h => h.status === 'OK' || h.status === 'Não Aplicável').length;
+        const total = habilitadas.length;
+        const pct = total > 0 ? Math.round((ok / total) * 100) : 0;
+        const okIds = new Set(hist.filter(h => h.status === 'OK').map(h => h.atividade_id));
+        const naIds = new Set(hist.filter(h => h.status === 'Não Aplicável').map(h => h.atividade_id));
+        return { ...f, ok, total, pct, okIds, naIds };
+      });
+      this._atualizarFiliaisLista();
+    } catch (e) { console.error(e); }
   }
 
   _configurarEventosFiliaisLista() {
