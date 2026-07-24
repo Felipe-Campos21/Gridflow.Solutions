@@ -812,7 +812,11 @@ const server = http.createServer(async (req, res) => {
           }
           if (method === 'PUT' || method === 'PATCH') {
                   const body = await readBody(req);
-                  await sbFetch('empresas?id=eq.' + id, { method: 'PATCH', body });
+                  const r = await sbFetch('empresas?id=eq.' + id, { method: 'PATCH', body });
+                  if (r.status >= 400) {
+                        console.error('[Empresas] Falha ao atualizar empresa', id, '-', JSON.stringify(r.body));
+                        return sendJson(res, 400, { erro: (r.body && (r.body.message || r.body.details)) || 'Erro ao salvar empresa' });
+                  }
                   return sendJson(res, 200, { ok: true });
           }
           if (method === 'DELETE') {
