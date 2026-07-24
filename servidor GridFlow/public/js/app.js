@@ -2867,7 +2867,7 @@ class GridFlowApp {
         municipio: document.getElementById('emp-municipio').value.trim(),
         segmento: document.getElementById('emp-segmento').value.trim(),
         email: document.getElementById('emp-email').value.trim(),
-        com_movimento: document.getElementById('emp-com-movimento').checked,
+        com_movimento: document.getElementById('emp-com-movimento').checked ? 1 : 0,
         matriz_id: parseInt(document.getElementById('emp-matriz-id').value) || null,
       };
       try {
