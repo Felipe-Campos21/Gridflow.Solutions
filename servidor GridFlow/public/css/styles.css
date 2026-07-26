@@ -992,10 +992,20 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 0;
+  padding: 10px 12px;
+  margin: 0 -12px;
   border-bottom: 1px solid #f7fafc;
+  border-radius: 6px;
+  transition: background 0.12s ease;
 }
 .cfg-atv-row:last-child { border-bottom: none; }
+.cfg-atv-row:hover {
+  background: #ebf8ff;
+}
+.cfg-atv-row:hover .cfg-atv-nome {
+  color: #2b6cb0;
+  font-weight: 600;
+}
 .cfg-atv-nome {
   font-size: 0.88rem;
   color: #2d3748;
