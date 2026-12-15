@@ -10,3 +10,6 @@ CREATE TABLE IF NOT EXISTS conta_config (
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (conta_id, chave)
 );
+
+-- Só o servidor (service_role) acessa; bloqueia a chave pública.
+ALTER TABLE conta_config ENABLE ROW LEVEL SECURITY;

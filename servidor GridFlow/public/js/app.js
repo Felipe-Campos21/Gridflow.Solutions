@@ -1876,21 +1876,46 @@ class GridFlowApp {
 
   // ── Atividades ────────────────────────────────────────────────────────────
   // Setores, prazos de grupo e exceções por regime ficam na tabela conta_config.
-  // O localStorage é só um cache: ao abrir o app, o banco sobrescreve o cache;
-  // se o banco ainda não tem a chave, o cache local é enviado (migração).
+  // O localStorage é só um cache: ao abrir o app, o banco sobrescreve o cache.
+  // Na primeira vez em cada navegador, o que só existia nele é somado ao banco
+  // (em conflito vale o banco), para não perder configurações antigas.
   async _sincronizarConfigConta() {
     let remoto;
     try { remoto = await this.api('/api/config'); }
     catch (e) { console.error('[Config] Não foi possível carregar do servidor:', e.message); return; }
+    const conta      = this.contaId || 'default';
+    const flagMigrou = 'gridflow_config_migrada_' + conta;
+    const migrar     = !localStorage.getItem(flagMigrou);
+    let migrouTudo   = true;
     for (const chave of ['grupos', 'atv_regimes', 'setores']) {
-      const lsKey = 'gridflow_' + chave + '_' + (this.contaId || 'default');
-      if (remoto[chave] !== undefined) {
-        localStorage.setItem(lsKey, JSON.stringify(remoto[chave]));
-      } else {
-        const local = localStorage.getItem(lsKey);
-        if (local) { try { this._enviarConfigConta(chave, JSON.parse(local)); } catch {} }
+      const lsKey = 'gridflow_' + chave + '_' + conta;
+      let valor = remoto[chave];
+      if (migrar) {
+        let local = null;
+        try { local = JSON.parse(localStorage.getItem(lsKey)); } catch {}
+        const unido = this._unirConfigConta(chave, valor, local);
+        if (local && Object.keys(unido).length && JSON.stringify(unido) !== JSON.stringify(valor)) {
+          try {
+            await this.api('/api/config/' + chave, { method: 'PUT', body: JSON.stringify({ valor: unido }) });
+            valor = unido;
+          } catch (e) {
+            console.error('[Config] Falha ao migrar', chave, '-', e.message);
+            migrouTudo = false;
+            continue; // mantém o cache local para tentar de novo na próxima abertura
+          }
+        }
       }
+      if (valor !== undefined) localStorage.setItem(lsKey, JSON.stringify(valor));
     }
+    if (migrar && migrouTudo) localStorage.setItem(flagMigrou, '1');
+  }
+  _unirConfigConta(chave, remoto, local) {
+    if (chave === 'setores') return [...new Set([...(remoto || []), ...(local || [])])];
+    const unido = { ...(local || {}), ...(remoto || {}) };
+    if (chave === 'grupos') {
+      Object.keys(unido).forEach(g => { unido[g] = { ...(remoto?.[g] || {}), ...(local?.[g] || {}), ...(remoto?.[g] || {}) }; });
+    }
+    return unido;
   }
   _enviarConfigConta(chave, valor) {
     this.api('/api/config/' + chave, { method: 'PUT', body: JSON.stringify({ valor }) })
