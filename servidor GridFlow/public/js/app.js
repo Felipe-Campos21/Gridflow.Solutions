@@ -52,6 +52,7 @@ class GridFlowApp {
     this.configurarEventos();
     await this.carregarPeriodos();
     await this.verificarConexao();
+    await this._sincronizarConfigConta();
     await this.carregarColaboradores(); // renderUserList() atualiza o avatar com a foto real
     this.iniciarAutoRefresh();
     await this.carregarMinhasEmpresas();
@@ -1874,17 +1875,40 @@ class GridFlowApp {
   }
 
   // ── Atividades ────────────────────────────────────────────────────────────
+  // Setores, prazos de grupo e exceções por regime ficam na tabela conta_config.
+  // O localStorage é só um cache: ao abrir o app, o banco sobrescreve o cache;
+  // se o banco ainda não tem a chave, o cache local é enviado (migração).
+  async _sincronizarConfigConta() {
+    let remoto;
+    try { remoto = await this.api('/api/config'); }
+    catch (e) { console.error('[Config] Não foi possível carregar do servidor:', e.message); return; }
+    for (const chave of ['grupos', 'atv_regimes', 'setores']) {
+      const lsKey = 'gridflow_' + chave + '_' + (this.contaId || 'default');
+      if (remoto[chave] !== undefined) {
+        localStorage.setItem(lsKey, JSON.stringify(remoto[chave]));
+      } else {
+        const local = localStorage.getItem(lsKey);
+        if (local) { try { this._enviarConfigConta(chave, JSON.parse(local)); } catch {} }
+      }
+    }
+  }
+  _enviarConfigConta(chave, valor) {
+    this.api('/api/config/' + chave, { method: 'PUT', body: JSON.stringify({ valor }) })
+      .catch(e => alert('Erro ao salvar configuração no servidor: ' + e.message));
+  }
   _carregarGruposConfig() {
     try { return JSON.parse(localStorage.getItem('gridflow_grupos_' + (this.contaId || 'default')) || '{}'); } catch { return {}; }
   }
   _salvarGruposConfig(cfg) {
     localStorage.setItem('gridflow_grupos_' + (this.contaId || 'default'), JSON.stringify(cfg));
+    this._enviarConfigConta('grupos', cfg);
   }
   _carregarAtividadeRegimes() {
     try { return JSON.parse(localStorage.getItem('gridflow_atv_regimes_' + (this.contaId || 'default')) || '{}'); } catch { return {}; }
   }
   _salvarAtividadeRegimes(cfg) {
     localStorage.setItem('gridflow_atv_regimes_' + (this.contaId || 'default'), JSON.stringify(cfg));
+    this._enviarConfigConta('atv_regimes', cfg);
   }
   // Retorna o conjunto de atividade_id cujo prazo efetivo (considerando exceção de regime) é "Anual"
   _idsAtividadesAnuais(atividades, empresaRegime) {
@@ -1904,6 +1928,7 @@ class GridFlowApp {
   }
   _saveSetoresPersonalizados(lista) {
     localStorage.setItem('gridflow_setores_' + (this.contaId || 'default'), JSON.stringify(lista));
+    this._enviarConfigConta('setores', lista);
   }
 
   _renderAtvExcecoes(excecoes) {
@@ -2376,7 +2401,7 @@ class GridFlowApp {
       btn.addEventListener('click', async () => {
         if (!confirm(`Excluir "${btn.dataset.nome}"?`)) return;
         try {
-          await this.api(`/api/atividades/${btn.dataset.id}`, { method: 'PUT', body: JSON.stringify({ ativo: false }) });
+          await this.api(`/api/atividades/${btn.dataset.id}`, { method: 'PUT', body: JSON.stringify({ ativo: 0 }) });
           await this.mudarTab('atividades');
         } catch (e) { alert('Erro: ' + e.message); }
       });
@@ -2390,7 +2415,7 @@ class GridFlowApp {
         if (!confirm(`Excluir o grupo "${grupo}" e suas ${atvsGrupo.length} atividade(s)?`)) return;
         try {
           await Promise.all(atvsGrupo.map(a =>
-            this.api(`/api/atividades/${a.id}`, { method: 'PUT', body: JSON.stringify({ ativo: false }) })
+            this.api(`/api/atividades/${a.id}`, { method: 'PUT', body: JSON.stringify({ ativo: 0 }) })
           ));
           await this.mudarTab('atividades');
         } catch (e) { alert('Erro: ' + e.message); }

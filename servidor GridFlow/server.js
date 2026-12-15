@@ -826,6 +826,39 @@ const server = http.createServer(async (req, res) => {
     }
 
                                    // ================================================================
+                                   // CONFIG DA CONTA (setores, prazos de grupo, exceções por regime)
+                                   // ================================================================
+                                   const CONFIG_CHAVES = ['grupos', 'atv_regimes', 'setores'];
+                                   if (pathname === '/api/config' && method === 'GET') {
+                                         const r = await sbFetch('conta_config?conta_id=eq.' + (contaId || 0) + '&select=chave,valor');
+                                         if (r.status >= 400) {
+                                               console.error('[Config] Falha ao carregar config -', JSON.stringify(r.body));
+                                               return sendJson(res, 500, { erro: (r.body && r.body.message) || 'Erro ao carregar configurações' });
+                                         }
+                                         const cfg = {};
+                                         (r.body || []).forEach(row => { cfg[row.chave] = row.valor; });
+                                         return sendJson(res, 200, cfg);
+                                   }
+
+                                   const configMatch = pathname.match(/^\/api\/config\/([a-z_]+)$/);
+                                   if (configMatch && method === 'PUT') {
+                                         const chave = configMatch[1];
+                                         if (!CONFIG_CHAVES.includes(chave)) return sendJson(res, 400, { erro: 'Chave inválida' });
+                                         const body = await readBody(req);
+                                         if (body.valor === undefined) return sendJson(res, 400, { erro: 'valor obrigatório' });
+                                         const r = await sbFetch('conta_config?on_conflict=conta_id,chave', {
+                                               method: 'POST',
+                                               body: { conta_id: contaId || 0, chave, valor: body.valor, atualizado_em: new Date().toISOString() },
+                                               prefer: 'resolution=merge-duplicates,return=minimal'
+                                         });
+                                         if (r.status >= 400) {
+                                               console.error('[Config] Falha ao salvar', chave, '-', JSON.stringify(r.body));
+                                               return sendJson(res, 400, { erro: (r.body && r.body.message) || 'Erro ao salvar configuração' });
+                                         }
+                                         return sendJson(res, 200, { ok: true });
+                                   }
+
+                                   // ================================================================
                                    // ATIVIDADES
                                    // ================================================================
                                    if (pathname === '/api/atividades' && method === 'GET') {
@@ -848,11 +881,20 @@ const server = http.createServer(async (req, res) => {
           const id = atividadeMatch[1];
           if (method === 'PUT' || method === 'PATCH') {
                   const body = await readBody(req);
-                  await sbFetch('atividades?id=eq.' + id, { method: 'PATCH', body });
+                  if (body.ativo !== undefined) body.ativo = body.ativo ? 1 : 0;
+                  const r = await sbFetch('atividades?id=eq.' + id, { method: 'PATCH', body });
+                  if (r.status >= 400) {
+                        console.error('[Atividades] Falha ao atualizar atividade', id, '-', JSON.stringify(r.body));
+                        return sendJson(res, 400, { erro: (r.body && (r.body.message || r.body.details)) || 'Erro ao salvar atividade' });
+                  }
                   return sendJson(res, 200, { ok: true });
           }
           if (method === 'DELETE') {
-                  await sbFetch('atividades?id=eq.' + id, { method: 'DELETE' });
+                  const r = await sbFetch('atividades?id=eq.' + id, { method: 'DELETE' });
+                  if (r.status >= 400) {
+                        console.error('[Atividades] Falha ao excluir atividade', id, '-', JSON.stringify(r.body));
+                        return sendJson(res, 400, { erro: (r.body && (r.body.message || r.body.details)) || 'Erro ao excluir atividade' });
+                  }
                   return sendJson(res, 200, { ok: true });
           }
     }
