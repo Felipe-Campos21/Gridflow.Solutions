@@ -210,22 +210,20 @@ class GridFlowApp {
     const anos = [...this._anos].sort((a, b) => b - a);
     const sel  = this._periodosSelecionados || new Set();
     const nSel = sel.size;
+    const rolagem = dropdown.querySelector('.periodo-lista')?.scrollTop || 0;
 
     dropdown.innerHTML = `
       <div style="padding:7px 12px 6px;border-bottom:1px solid #edf2f7;display:flex;align-items:center;justify-content:space-between">
         <span style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#a0aec0">Exercício</span>
         <div style="display:flex;align-items:center;gap:6px">
-          ${nSel > 0 ? `<span style="font-size:0.7rem;font-weight:700;color:#3498db;background:#ebf8ff;padding:1px 7px;border-radius:8px">${nSel} sel.</span>` : ''}
           <button id="btn-add-ano" title="Adicionar ano"
             style="background:#ebf8ff;border:1px solid #bee3f8;color:#2b6cb0;border-radius:6px;padding:1px 9px;font-size:0.76rem;font-weight:700;cursor:pointer;line-height:1.6">+ Ano</button>
         </div>
       </div>
-      ${nSel > 0 ? `<div style="padding:4px 12px;font-size:0.7rem;color:#718096;background:#f7fafc;border-bottom:1px solid #edf2f7">
-        Shift+clique: intervalo · Ctrl+clique: individual · Botão direito: preencher
-      </div>` : `<div style="padding:4px 12px;font-size:0.7rem;color:#b0bac9;background:#f7fafc;border-bottom:1px solid #edf2f7">
-        Ctrl+clique: selecionar · Shift+clique: intervalo · Botão direito: preencher
-      </div>`}
-      <div style="max-height:320px;overflow-y:auto">
+      <div style="padding:5px 12px;font-size:0.7rem;line-height:1.4;color:#718096;background:#f7fafc;border-bottom:1px solid #edf2f7">
+        Clique no mês para abrir.<br>Marque as caixas para preencher vários.
+      </div>
+      <div class="periodo-lista" style="max-height:320px;overflow-y:auto">
         ${anos.map(ano => {
           const ativo = this._anoAtivo === ano;
           return `
@@ -244,26 +242,43 @@ class GridFlowApp {
                 const isAtivo = p === this.periodo;
                 return `
                 <div class="dropdown-item ${isAtivo ? 'active' : ''} ${isSel ? 'selecionado' : ''}"
-                  style="display:flex;align-items:center;gap:8px;cursor:pointer;padding-left:22px"
+                  style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:0 14px 0 0"
                   data-value="${p}">
+                  <label class="periodo-check" title="Marcar ${p} para preencher"><input type="checkbox" ${isSel ? 'checked' : ''}></label>
                   <span style="flex:1">${p}</span>
-                  ${isSel ? '<span class="periodo-check">✓</span>'
-                           : isAtivo ? '<span style="width:7px;height:7px;border-radius:50%;background:#3498db;flex-shrink:0"></span>'
+                  ${isAtivo ? '<span style="width:7px;height:7px;border-radius:50%;background:#3498db;flex-shrink:0"></span>'
                            : ''}
                 </div>`;
               }).join('')}
             </div>` : ''}
           </div>`;
         }).join('')}
-      </div>`;
+      </div>
+      ${nSel > 0 ? `
+      <div style="display:flex;gap:6px;padding:8px 12px;border-top:1px solid #edf2f7">
+        <button id="btn-periodo-limpar" class="btn btn-secondary btn-sm">Limpar</button>
+        <button id="btn-periodo-preencher" class="btn btn-primary btn-sm" style="flex:1;justify-content:center">Preencher ${nSel} ${nSel === 1 ? 'mês' : 'meses'}</button>
+      </div>` : ''}`;
+    dropdown.querySelector('.periodo-lista').scrollTop = rolagem;
+
+    document.getElementById('btn-periodo-limpar')?.addEventListener('click', e => {
+      e.stopPropagation();
+      this._periodosSelecionados.clear();
+      this.renderPeriodoDropdown();
+    });
+    document.getElementById('btn-periodo-preencher')?.addEventListener('click', e => {
+      e.stopPropagation();
+      this._abrirModalPreencher([...this._periodosSelecionados]);
+    });
 
     document.getElementById('periodo-display').textContent = this.periodo;
 
     dropdown.querySelectorAll('.dropdown-item[data-value]').forEach(item => {
       item.addEventListener('click', e => {
         const p = item.dataset.value;
+        const naCaixa = !!e.target.closest('.periodo-check');
 
-        if (e.ctrlKey || e.metaKey) {
+        if (e.ctrlKey || e.metaKey || (naCaixa && !e.shiftKey)) {
           e.preventDefault();
           e.stopPropagation();
           if (!this._periodosSelecionados) this._periodosSelecionados = new Set();
@@ -304,8 +319,8 @@ class GridFlowApp {
       item.addEventListener('contextmenu', e => {
         e.preventDefault();
         e.stopPropagation();
-        dropdown.classList.remove('show');
-        this._showPeriodoContextMenu(e, item.dataset.value);
+        const sel = this._periodosSelecionados;
+        this._abrirModalPreencher(sel?.size ? [...sel] : [item.dataset.value]);
       });
     });
 
@@ -377,7 +392,7 @@ class GridFlowApp {
 
     document.getElementById('nav-adm')?.addEventListener('click', () => this._abrirControleAdm());
 
-    this._initPeriodoContextMenu();
+    this._initModalPreencher();
   }
 
   mudarTab(tab) {
@@ -5947,192 +5962,141 @@ class GridFlowApp {
     window.open('/controle.adm', '_blank');
   }
 
-  // ── Preenchimento rápido de período ───────────────────────────────────────
-
-  _initPeriodoContextMenu() {
-    const menu = document.getElementById('periodo-ctx-menu');
-    if (!menu) return;
-
-    document.getElementById('pcm-ok').addEventListener('click', () => {
-      menu.style.display = 'none';
-      if (this._pcmPeriodos?.length) this.preencherPeriodoRapido(this._pcmPeriodos, 'OK');
+  // ── Preenchimento de vários meses ─────────────────────────────────────────
+  _initModalPreencher() {
+    const modal  = document.getElementById('modal-preencher');
+    const fechar = () => modal.classList.remove('show');
+    document.getElementById('btn-preencher-close').addEventListener('click', fechar);
+    modal.addEventListener('click', e => { if (e.target === modal) fechar(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !this._preenchendo) fechar(); });
+    document.getElementById('btn-preencher-ok').addEventListener('click', () => this._preencherPeriodos('OK'));
+    document.getElementById('btn-preencher-na').addEventListener('click', () => this._preencherPeriodos('Não Aplicável'));
+    document.getElementById('preencher-todas').addEventListener('change', e => {
+      modal.querySelectorAll('.preencher-atv').forEach(c => { c.checked = e.target.checked; });
+      this._atualizarModalPreencher();
     });
-    document.getElementById('pcm-na').addEventListener('click', () => {
-      menu.style.display = 'none';
-      if (this._pcmPeriodos?.length) this.preencherPeriodoRapido(this._pcmPeriodos, 'Não Aplicável');
-    });
-
-    // Alternância de abas: Tipo / Grupo / Atividade
-    menu.querySelectorAll('.pcm-tab').forEach(tab => {
-      tab.addEventListener('click', e => {
-        e.stopPropagation();
-        const nome = tab.dataset.pcmTab;
-        this._pcmTabAtiva = nome;
-        if (nome !== 'tipo')       this._pcmPrazo = '';
-        if (nome !== 'grupo')      this._pcmGrupo = '';
-        if (nome !== 'atividade')  this._pcmAtividadeNome = '';
-        menu.querySelectorAll('.pcm-tab').forEach(t => {
-          const ativo = t.dataset.pcmTab === nome;
-          t.style.background = ativo ? '#ebf8ff' : '#fff';
-          t.style.color      = ativo ? '#2b6cb0' : '#718096';
-        });
-        document.getElementById('pcm-prazo-section').style.display  = nome === 'tipo'      ? '' : 'none';
-        document.getElementById('pcm-grupo-section').style.display  = nome === 'grupo'     ? '' : 'none';
-        document.getElementById('pcm-atv-section').style.display    = nome === 'atividade' ? '' : 'none';
-      });
-    });
-
-    document.getElementById('pcm-grupo-select').addEventListener('change', e => {
-      e.stopPropagation();
-      this._pcmGrupo = e.target.value;
-    });
-    const atvInput = document.getElementById('pcm-atv-input');
-    atvInput.addEventListener('input',  e => { this._pcmAtividadeNome = e.target.value; });
-    atvInput.addEventListener('click',  e => e.stopPropagation());
-    atvInput.addEventListener('keydown', e => e.stopPropagation());
-
-    document.addEventListener('click', e => {
-      if (menu.style.display !== 'none' && !menu.contains(e.target))
-        menu.style.display = 'none';
-    });
-    document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') menu.style.display = 'none';
+    document.getElementById('preencher-lista').addEventListener('change', e => {
+      if (e.target.classList.contains('preencher-grupo'))
+        e.target.closest('.preencher-bloco').querySelectorAll('.preencher-atv').forEach(c => { c.checked = e.target.checked; });
+      this._atualizarModalPreencher();
     });
   }
 
-  _showPeriodoContextMenu(e, periodo) {
-    const menu = document.getElementById('periodo-ctx-menu');
-    if (!menu) return;
-
-    // Usa seleção múltipla se houver; caso contrário usa apenas o período clicado
-    const sel = this._periodosSelecionados;
-    this._pcmPeriodos = (sel?.size > 0) ? [...sel] : [periodo];
-
-    const label = this._pcmPeriodos.length > 1
-      ? `${this._pcmPeriodos.length} períodos selecionados`
-      : periodo;
-    document.getElementById('pcm-label').textContent = label;
-
-    // Monta botões de filtro de prazo a partir dos grupos carregados
-    const cfg    = this._carregarGruposConfig ? this._carregarGruposConfig() : {};
-    const grupos = this._checklistGrupos || {};
-    const prazos = [...new Set(Object.keys(grupos).map(g => cfg[g]?.prazo || '').filter(Boolean))].sort();
-
-    const btnsEl = document.getElementById('pcm-prazo-btns');
-    this._pcmPrazo = this._pcmPrazo ?? '';
-    const opcoes  = ['', ...prazos];
-
-    btnsEl.innerHTML = opcoes.map(p =>
-      `<button class="pcm-prazo-btn ${this._pcmPrazo === p ? 'ativo' : ''}" data-prazo="${p}">${p || 'Todos'}</button>`
-    ).join('');
-    btnsEl.querySelectorAll('.pcm-prazo-btn').forEach(btn => {
-      btn.addEventListener('click', ev => {
-        ev.stopPropagation();
-        this._pcmPrazo = btn.dataset.prazo;
-        btnsEl.querySelectorAll('.pcm-prazo-btn').forEach(b => b.classList.remove('ativo'));
-        btn.classList.add('ativo');
-      });
-    });
-
-    // Popula select de grupos com os grupos ativos da empresa
-    const grupoSelect = document.getElementById('pcm-grupo-select');
-    const gruposNomes = Object.keys(grupos).sort();
-    grupoSelect.innerHTML = `<option value="">Todos os grupos</option>` +
-      gruposNomes.map(g => `<option value="${g}"${g === (this._pcmGrupo || '') ? ' selected' : ''}>${g}</option>`).join('');
-
-    // Restaura valor do campo de atividade
-    const atvInput = document.getElementById('pcm-atv-input');
-    if (atvInput) atvInput.value = this._pcmAtividadeNome || '';
-
-    // Determina aba ativa e exibe a seção correta
-    const tabAtiva = this._pcmTabAtiva || 'tipo';
-    menu.querySelectorAll('.pcm-tab').forEach(t => {
-      const ativo = t.dataset.pcmTab === tabAtiva;
-      t.style.background = ativo ? '#ebf8ff' : '#fff';
-      t.style.color      = ativo ? '#2b6cb0' : '#718096';
-    });
-    document.getElementById('pcm-prazo-section').style.display  = tabAtiva === 'tipo'      ? (prazos.length ? '' : 'none') : 'none';
-    document.getElementById('pcm-grupo-section').style.display  = tabAtiva === 'grupo'     ? '' : 'none';
-    document.getElementById('pcm-atv-section').style.display    = tabAtiva === 'atividade' ? '' : 'none';
-
-    menu.style.display = 'block';
-    const x = Math.min(e.clientX, window.innerWidth - 250);
-    const y = Math.min(e.clientY, window.innerHeight - 230);
-    menu.style.left = Math.max(4, x) + 'px';
-    menu.style.top  = Math.max(4, y) + 'px';
-  }
-
-  async preencherPeriodoRapido(periodos, status) {
+  async _abrirModalPreencher(periodos) {
     const empresa = this.empresaSelecionada;
-    if (!empresa) { alert('Selecione uma empresa primeiro.'); return; }
+    if (!empresa) { alert('Abra o Checklist e selecione uma empresa primeiro.'); return; }
+    document.getElementById('periodo-dropdown').classList.remove('show');
 
-    const statusLabel   = status === 'OK' ? 'OK' : 'N/A';
-    const prazo         = this._pcmPrazo || '';
-    const pcmGrupo      = this._pcmGrupo || '';
-    const pcmAtvNome    = (this._pcmAtividadeNome || '').toLowerCase().trim();
-    const filtroLabel   = pcmGrupo   ? ` [Grupo: ${pcmGrupo}]`
-                        : pcmAtvNome ? ` [Atividade: "${this._pcmAtividadeNome.trim()}"]`
-                        : prazo      ? ` [${prazo}]`
-                        : '';
-    const periodoLabel = periodos.length === 1 ? periodos[0] : `${periodos.length} períodos`;
-
-    if (!confirm(`Preencher atividades${filtroLabel} de\n"${empresa.nome}"\nem ${periodoLabel} como ${statusLabel}?\n\nRegistros existentes serão substituídos.`)) return;
+    const ordem = p => p.split('/').reverse().join('');
+    this._preencherEmpresa  = empresa;
+    this._preencherPeriodosSel = [...periodos].sort((a, b) => ordem(a).localeCompare(ordem(b)));
+    document.getElementById('preencher-empresa').textContent = empresa.nome;
+    document.getElementById('preencher-meses').innerHTML = this._preencherPeriodosSel.map(p => `<span class="preencher-mes">${p}</span>`).join('');
+    document.getElementById('preencher-so-vazias').checked = true;
+    const lista = document.getElementById('preencher-lista');
+    lista.innerHTML = '<div class="loading"></div>';
+    document.getElementById('preencher-prazos').innerHTML = '';
+    this._atualizarModalPreencher();
+    document.getElementById('modal-preencher').classList.add('show');
 
     try {
-      const cfg        = this._carregarGruposConfig ? this._carregarGruposConfig() : {};
-      const regimesCfg = this._carregarAtividadeRegimes ? this._carregarAtividadeRegimes() : {};
-      const empRegime  = empresa.regime_tributario || '';
-      const atividades = await this.api(`/api/empresas/${empresa.id}/atividades`);
-      const habilitadas = atividades.filter(a => {
-        if (!a.habilitada) return false;
-        if (pcmGrupo  && (a.grupo || 'Geral') !== pcmGrupo) return false;
-        if (pcmAtvNome && !a.nome.toLowerCase().includes(pcmAtvNome)) return false;
-        if (prazo) {
-          const excecoes = regimesCfg[String(a.atividade_id)] || [];
-          const excecao  = excecoes.find(ex => ex.regime === empRegime);
-          const prazoFinal = excecao ? excecao.prazo : (cfg[a.grupo || 'Geral']?.prazo || '');
-          if (prazoFinal !== prazo) return false;
-        }
-        return true;
-      });
+      const atividades = (await this.api(`/api/empresas/${empresa.id}/atividades`)).filter(a => a.habilitada);
+      if (this._preencherEmpresa !== empresa) return;
+      const cfg        = this._carregarGruposConfig();
+      const regimesCfg = this._carregarAtividadeRegimes();
+      const prazoDe = a => {
+        const excecao = (regimesCfg[String(a.atividade_id)] || []).find(ex => ex.regime === (empresa.regime_tributario || ''));
+        return excecao ? excecao.prazo : (cfg[a.grupo || 'Geral']?.prazo || '');
+      };
+      const grupos = {};
+      atividades.forEach(a => { (grupos[a.grupo || 'Geral'] ||= []).push(a); });
+      lista.innerHTML = Object.keys(grupos).sort().map(g => `
+        <div class="preencher-bloco">
+          <label class="preencher-linha preencher-titulo"><input type="checkbox" class="preencher-grupo">${g}</label>
+          <div class="preencher-atvs">
+            ${grupos[g].map(a => `<label class="preencher-linha"><input type="checkbox" class="preencher-atv" value="${a.atividade_id}" data-prazo="${prazoDe(a)}">${a.nome}</label>`).join('')}
+          </div>
+        </div>`).join('') || '<div class="historico-vazio">Nenhuma atividade habilitada para esta empresa</div>';
 
-      if (!habilitadas.length) {
-        alert(`Nenhuma atividade${filtroLabel || ''} habilitada para esta empresa.`);
-        return;
-      }
+      // Atalhos por prazo (Mensal, Anual...), só quando há prazos configurados
+      const prazos = [...new Set(atividades.map(prazoDe).filter(Boolean))].sort();
+      const prazosEl = document.getElementById('preencher-prazos');
+      prazosEl.innerHTML = prazos.map(p => `<button type="button" class="btn-regime" data-prazo="${p}">Marcar ${p}</button>`).join('');
+      prazosEl.querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+        lista.querySelectorAll('.preencher-atv').forEach(c => { c.checked = c.dataset.prazo === btn.dataset.prazo; });
+        this._atualizarModalPreencher();
+      }));
+    } catch (e) {
+      lista.textContent = 'Erro ao carregar atividades: ' + e.message;
+    }
+    this._atualizarModalPreencher();
+  }
 
-      let total = 0;
+  _atualizarModalPreencher() {
+    const modal   = document.getElementById('modal-preencher');
+    const marcar  = (caixa, itens) => {
+      const n = itens.filter(c => c.checked).length;
+      caixa.checked = n > 0 && n === itens.length;
+      caixa.indeterminate = n > 0 && n < itens.length;
+    };
+    const atvs = [...modal.querySelectorAll('.preencher-atv')];
+    modal.querySelectorAll('.preencher-bloco').forEach(b =>
+      marcar(b.querySelector('.preencher-grupo'), [...b.querySelectorAll('.preencher-atv')]));
+    marcar(document.getElementById('preencher-todas'), atvs);
+
+    const n = atvs.filter(c => c.checked).length, m = this._preencherPeriodosSel?.length || 0;
+    document.getElementById('preencher-resumo').textContent = n
+      ? `${n} ${n === 1 ? 'atividade' : 'atividades'} em ${m} ${m === 1 ? 'mês' : 'meses'}`
+      : 'Escolha as atividades acima';
+    ['btn-preencher-ok', 'btn-preencher-na'].forEach(id => { document.getElementById(id).disabled = !n || !!this._preenchendo; });
+  }
+
+  async _preencherPeriodos(status) {
+    if (this._preenchendo) return;
+    const empresa   = this._preencherEmpresa;
+    const periodos  = this._preencherPeriodosSel;
+    const ids       = [...document.querySelectorAll('#modal-preencher .preencher-atv:checked')].map(c => parseInt(c.value));
+    const soVazias  = document.getElementById('preencher-so-vazias').checked;
+    if (!ids.length) return;
+    if (!soVazias && !confirm(`Substituir o que já está preenchido nessas atividades de "${empresa.nome}"?\n\nAs observações e os anexos desses registros serão apagados.`)) return;
+
+    this._preenchendo = true;
+    this._atualizarModalPreencher();
+    const resumo = document.getElementById('preencher-resumo');
+    let feitas = 0, mantidas = 0;
+    try {
       for (const periodo of periodos) {
-        const historico  = await this.api(`/api/historico?empresa_id=${empresa.id}&periodo=${encodeURIComponent(periodo)}`);
-        const existente  = {};
-        historico.forEach(h => { existente[h.atividade_id] = h; });
-
-        await Promise.all(habilitadas.map(async a => {
-          if (existente[a.atividade_id])
-            await this.api(`/api/historico/${existente[a.atividade_id].id}`, { method: 'DELETE' });
-          await this.api('/api/historico', {
+        resumo.textContent = `Preenchendo ${periodo}...`;
+        const historico = await this.api(`/api/historico?empresa_id=${empresa.id}&periodo=${encodeURIComponent(periodo)}`);
+        await Promise.all(ids.map(async id => {
+          const antigos = historico.filter(h => h.atividade_id === id);
+          if (soVazias && antigos.length) { mantidas++; return; }
+          // Grava o novo antes de apagar o antigo, para não perder nada se a gravação falhar
+          const novo = await this.api('/api/historico', {
             method: 'POST',
             body: JSON.stringify({
-              empresa_id: empresa.id, atividade_id: a.atividade_id,
+              empresa_id: empresa.id, atividade_id: id,
               periodo, usuario: this.usuario, status, observacao: '', anexos: []
             })
           });
+          if (!novo?.id) throw new Error('o servidor não confirmou a gravação');
+          feitas++;
+          for (const h of antigos) await this.api(`/api/historico/${h.id}`, { method: 'DELETE' });
         }));
-        total += habilitadas.length;
       }
-
-      // Limpa a seleção após preencher
-      if (this._periodosSelecionados) this._periodosSelecionados.clear();
-
-      if (periodos.includes(this.periodo))
-        await Promise.all([this.carregarAtividades(), this.carregarHistorico()]);
-      else
-        this.renderPeriodoDropdown();
-
-      alert(`${total} marcação(ões) como ${statusLabel} em ${periodoLabel}.`);
+      this._periodosSelecionados?.clear();
+      document.getElementById('modal-preencher').classList.remove('show');
+      const rotulo = status === 'OK' ? 'OK' : 'Não Aplicável';
+      alert(`${feitas} ${feitas === 1 ? 'marcação feita' : 'marcações feitas'} como ${rotulo}.` +
+        (mantidas ? `\n${mantidas} já ${mantidas === 1 ? 'estava preenchida e foi mantida' : 'estavam preenchidas e foram mantidas'}.` : ''));
     } catch (err) {
       console.error(err);
-      alert('Erro ao preencher: ' + err.message);
+      alert(`Erro ao preencher: ${err.message}\n\n${feitas} marcações foram feitas antes do erro. Você pode tentar de novo: as já preenchidas serão mantidas.`);
+    } finally {
+      this._preenchendo = false;
+      this._atualizarModalPreencher();
+      this.renderPeriodoDropdown();
+      await this.atualizarConteudo();
     }
   }
 }
