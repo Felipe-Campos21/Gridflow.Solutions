@@ -1,6 +1,7 @@
 // Redireciona se já há usuário salvo
-const saved = localStorage.getItem('gridflow_user');
-if (saved) {
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem('gridflow_user')); } catch {}
+if (saved && saved.token) {
   window.location.replace('/logado');
 }
 
@@ -122,6 +123,7 @@ document.getElementById('btn-entrar').addEventListener('click', async () => {
     if (data.ok && data.colaborador && data.conta) {
       // Salvar dados do usuário e conta
       localStorage.setItem('gridflow_user', JSON.stringify({
+        token: data.token,
         id: data.colaborador.id,
         nome: data.colaborador.nome,
         email: data.colaborador.email,

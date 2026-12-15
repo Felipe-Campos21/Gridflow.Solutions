@@ -34,6 +34,9 @@ class GridFlowApp {
       return;
     }
     const user = JSON.parse(savedUser);
+    // Login salvo antes de existir o passe de sessão: precisa entrar de novo
+    if (!user.token) { this.logout(); return; }
+    this.token      = user.token;
     this.usuario      = user.nome;
     this.usuarioEmail = (user.email || '').toLowerCase();
     this.contaId    = user.conta_id || null;
@@ -73,8 +76,9 @@ class GridFlowApp {
   async api(endpoint, options = {}) {
     const url = CONFIG.API_URL + endpoint;
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-    if (this.contaId) headers['X-Conta-ID'] = this.contaId;
+    if (this.token) headers['Authorization'] = 'Bearer ' + this.token;
     const res = await fetch(url, { ...options, headers });
+    if (res.status === 401) this.logout();
     if (!res.ok) {
       let msg = `Erro ${res.status}`;
       try { const j = await res.json(); if (j && j.erro) msg = j.erro; } catch {}
@@ -6191,7 +6195,7 @@ window.App = App;
     try {
       const resp = await fetch(CONFIG.API_URL + '/api/clara', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Conta-ID': App.contaId || '' },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + App.token },
         body: JSON.stringify({ messages: history })
       });
       const data = await resp.json();

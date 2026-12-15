@@ -368,10 +368,126 @@ function classificarEmail(email) {
 }
 
 // ------------------------------------------------------------------
+// Sessão: passe assinado (HMAC) emitido no login e exigido em toda rota /api
+// que não esteja em ROTAS_PUBLICAS. A conta vem sempre da sessão, nunca do client.
+// ------------------------------------------------------------------
+const SESSAO_SEGREDO = process.env.SESSION_SECRET ||
+    crypto.createHmac('sha256', SUPABASE_KEY || crypto.randomBytes(32)).update('gridflow-sessao-v1').digest('hex');
+const SESSAO_DURACAO = 30 * 24 * 60 * 60 * 1000;
+const SESSAO_ADM_DURACAO = 12 * 60 * 60 * 1000;
+const ROTAS_PUBLICAS = new Set([
+    '/api/health', '/api/auth/registrar', '/api/auth/login', '/api/auth/esqueci-senha',
+    '/api/auth/sincronizar-senha', '/api/admin/login',
+    '/api/admin/dados' // confere o próprio passe (x-admin-key)
+]);
+
+function iguaisSeguro(a, b) {
+    const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+    return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function assinar(texto) {
+    return crypto.createHmac('sha256', SESSAO_SEGREDO).update(texto).digest('base64url');
+}
+function criarPasse(dados, duracao) {
+    const corpo = Buffer.from(JSON.stringify({ ...dados, exp: Date.now() + duracao })).toString('base64url');
+    return corpo + '.' + assinar(corpo);
+}
+function lerPasse(passe, tipo) {
+    const [corpo, assinatura] = String(passe || '').split('.');
+    if (!corpo || !assinatura || !iguaisSeguro(assinatura, assinar(corpo))) return null;
+    try {
+        const dados = JSON.parse(Buffer.from(corpo, 'base64url').toString());
+        return dados.tipo === tipo && dados.exp > Date.now() ? dados : null;
+    } catch { return null; }
+}
+// Muda quando a senha muda, derrubando as sessões antigas
+function marcaSenha(senhaHash) {
+    return assinar('senha:' + senhaHash).slice(0, 16);
+}
+function criarPasseColaborador(id, senhaHash) {
+    return criarPasse({ tipo: 'col', id, s: marcaSenha(senhaHash) }, SESSAO_DURACAO);
+}
+
+const colaboradoresCache = new Map(); // id -> { ate, colab } — evita 1 consulta extra por requisição
+async function autenticar(req) {
+    const passe = lerPasse((req.headers['authorization'] || '').replace(/^Bearer /, ''), 'col');
+    if (!passe) return null;
+    let item = colaboradoresCache.get(passe.id);
+    if (!item || item.ate < Date.now()) {
+        const r = await sbFetch('colaboradores?id=eq.' + passe.id + '&ativo=eq.1&select=id,nome,email,conta_id,admin_conta,senha_hash');
+        if (r.status >= 400) throw new Error('Falha ao consultar colaborador');
+        item = { ate: Date.now() + 30000, colab: r.body && r.body[0] };
+        colaboradoresCache.set(passe.id, item);
+    }
+    const c = item.colab;
+    return c && c.conta_id && iguaisSeguro(passe.s, marcaSenha(c.senha_hash)) ? c : null;
+}
+
+const donosCache = new Map(); // "tabela:id" -> conta_id (a conta de um registro não muda)
+async function pertenceAConta(tabela, id, contaId) {
+    if (!/^\d+$/.test(String(id))) return false;
+    const chave = tabela + ':' + id;
+    if (!donosCache.has(chave)) {
+        const r = await sbFetch(tabela + '?id=eq.' + id + '&select=conta_id');
+        if (r.status >= 400) throw new Error('Falha ao consultar ' + tabela);
+        if (!r.body || !r.body[0]) return false;
+        if (donosCache.size > 5000) donosCache.clear();
+        donosCache.set(chave, r.body[0].conta_id);
+    }
+    return donosCache.get(chave) === contaId;
+}
+
+// Confere se todo registro citado na URL, na query e no corpo é da conta logada
+const CAMPOS_REFERENCIA = {
+    empresa_id: 'empresas', matriz_id: 'empresas', atividade_id: 'atividades',
+    colaborador_id: 'colaboradores', template_id: 'templates_email'
+};
+async function acessoPermitido(req, pathname, query, contaId) {
+    const refs = [];
+    const m = pathname.match(/^\/api\/(empresas|atividades|colaboradores|historico)\/(\d+)(?:\/(empresas|atividades)\/(\d+))?/);
+    if (m) {
+        refs.push([m[1], m[2]]);
+        if (m[3]) refs.push([m[3], m[4]]);
+    }
+    if (query.empresa_id) refs.push(['empresas', query.empresa_id]);
+    if (pathname === '/api/notas' && query.id) refs.push(['notas', query.id]);
+    if (req.method !== 'GET') {
+        const body = await readBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+        for (const [campo, tabela] of Object.entries(CAMPOS_REFERENCIA)) {
+            if (body[campo]) refs.push([tabela, body[campo]]);
+        }
+        if (pathname === '/api/notas' && req.method === 'PUT') refs.push(['notas', body.id]);
+        else delete body.id;
+        if ('conta_id' in body) body.conta_id = contaId;
+    }
+    for (const [tabela, id] of refs) {
+        if (!(await pertenceAConta(tabela, id, contaId))) return false;
+    }
+    return true;
+}
+
+// Normaliza os dados de colaborador vindos do client. Devolve mensagem de erro ou null.
+async function prepararColaborador(body, idAtual) {
+    delete body.senha_hash;
+    if (body.senha) body.senha_hash = hashSenha(body.senha);
+    delete body.senha;
+    if (body.ativo !== undefined) body.ativo = body.ativo ? 1 : 0;
+    if (body.email) {
+        body.email = String(body.email).toLowerCase().trim();
+        // O login identifica a pessoa só pelo email, então ele não pode se repetir
+        const r = await sbFetch('colaboradores?email=eq.' + encodeURIComponent(body.email) + '&select=id');
+        if (r.status >= 400) return 'Não foi possível validar o email. Tente novamente.';
+        if ((r.body || []).some(c => String(c.id) !== String(idAtual))) return 'Este email já está cadastrado';
+    }
+    return null;
+}
+
+// ------------------------------------------------------------------
 // Helpers HTTP
 // ------------------------------------------------------------------
 function readBody(req) {
-    return new Promise((resolve, reject) => {
+    if (!req._corpo) req._corpo = new Promise((resolve, reject) => {
           let data = '';
           req.on('data', c => data += c);
           req.on('end', () => {
@@ -380,6 +496,7 @@ function readBody(req) {
           });
           req.on('error', reject);
     });
+    return req._corpo;
 }
 
 function sendJson(res, status, data) {
@@ -387,7 +504,7 @@ function sendJson(res, status, data) {
     res.writeHead(status, {
           'Content-Type': 'application/json',
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': 'Content-Type, X-Conta-ID, X-Colaborador-ID',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
     });
     res.end(body);
@@ -415,7 +532,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
           res.writeHead(204, {
                   'Access-Control-Allow-Origin': '*',
-                  'Access-Control-Allow-Headers': 'Content-Type, X-Conta-ID, X-Colaborador-ID',
+                  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
                   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
           });
           res.end(); return;
@@ -424,7 +541,22 @@ const server = http.createServer(async (req, res) => {
                                    const parsed = url.parse(req.url, true);
     const pathname = parsed.pathname;
     const method = req.method;
-    const contaId = req.headers['x-conta-id'] ? parseInt(req.headers['x-conta-id']) : null;
+    let contaId = null, sessao = null;
+
+  if (pathname === '/api/health') return sendJson(res, 200, { ok: true });
+
+  if (pathname.startsWith('/api/') && !ROTAS_PUBLICAS.has(pathname)) {
+        try {
+                  sessao = await autenticar(req);
+                  if (!sessao) return sendJson(res, 401, { erro: 'Sua sessão expirou. Entre novamente.' });
+                  contaId = sessao.conta_id;
+                  if (!(await acessoPermitido(req, pathname, parsed.query, contaId)))
+                            return sendJson(res, 404, { erro: 'Registro não encontrado' });
+        } catch (e) {
+                  console.error('[Sessão] Falha ao validar acesso:', e.message);
+                  return sendJson(res, 503, { erro: 'Serviço indisponível. Tente novamente em instantes.' });
+        }
+  }
 
                                    // ================================================================
                                    // AUTH: Registrar nova conta
@@ -454,7 +586,8 @@ const server = http.createServer(async (req, res) => {
 
                                            const dominioCheck = await sbFetch('contas?dominio=eq.' + encodeURIComponent(chaveAgrupamento) + '&select=id');
               if (dominioCheck.body && dominioCheck.body.length > 0) {
-                        contaIdNova = dominioCheck.body[0].id;
+                        // O email não é verificado aqui: entrar sozinho em conta existente daria acesso aos dados dela
+                        return sendJson(res, 403, { erro: 'Sua empresa já tem conta no GridFlow. Peça ao administrador para cadastrar você em Colaboradores.' });
               } else {
                         const nomeEmpresaFinal = (nome_empresa && nome_empresa.trim()) ? nome_empresa : (empresa_id || dominio);
                         const novaConta = await sbFetch('contas', {
@@ -558,6 +691,7 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 200, {
               ok: true,
+              token: criarPasseColaborador(colab.id, senhaHash),
               colaborador: {
                         id: colab.id, nome: colab.nome, email: colab.email,
                         funcao: colab.funcao, foto: colab.foto, admin: colab.admin_conta, setor: colab.setor || null
@@ -593,6 +727,7 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/auth/convidar-colaborador' && method === 'POST') {
                                          const body = await readBody(req);
                                          const {email, nome, senha, funcao} = body;
+        if (!sessao.admin_conta) return sendJson(res, 403, { erro: 'Apenas administradores podem cadastrar colaboradores' });
 
       if (!email || !nome || !senha) return sendJson(res, 400, { erro:'email, nome e senha sao obrigatorios' });
                                          if (senha.length < 6) return sendJson(res, 400, { erro:'Senha deve ter pelo menos 6 caracteres' });
@@ -675,6 +810,7 @@ const server = http.createServer(async (req, res) => {
                                                body: { senha_hash: hashSenha(nova_senha) }
                                          });
 
+                                         colaboradoresCache.clear();
                                          if (upd.status >= 400)
                                                return sendJson(res, 500, { erro: 'Erro ao atualizar a senha. Tente novamente.' });
 
@@ -693,12 +829,16 @@ const server = http.createServer(async (req, res) => {
                                    }
 
                                    if (pathname === '/api/colaboradores' && method === 'POST') {
+                                         if (!sessao.admin_conta) return sendJson(res, 403, { erro: 'Apenas administradores podem cadastrar colaboradores' });
                                          const body = await readBody(req);
-                                         if (contaId) body.conta_id = contaId;
+                                         const erroColab = await prepararColaborador(body, null);
+                                         if (erroColab) return sendJson(res, 409, { erro: erroColab });
+                                         body.conta_id = contaId;
                                          body.ativo = 1;
-                                         if (body.senha) { body.senha_hash = hashSenha(body.senha); delete body.senha; }
                                          const r = await sbFetch('colaboradores', { method: 'POST', body, prefer: 'return=representation' });
-                                         return sendJson(res, 201, r.body && r.body[0] ? r.body[0] : {});
+                                         if (r.status >= 400) return sendJson(res, 400, { erro: (r.body && r.body.message) || 'Erro ao salvar colaborador' });
+                                         const { senha_hash, ...novo } = (r.body && r.body[0]) || {};
+                                         return sendJson(res, 201, novo);
                                    }
 
                                    const colEmpresasMatch = pathname.match(/^\/api\/colaboradores\/(\d+)\/empresas$/);
@@ -753,16 +893,24 @@ const server = http.createServer(async (req, res) => {
           }
           if (method === 'PUT' || method === 'PATCH') {
                   const body = await readBody(req);
-                  if (body.senha) { body.senha_hash = hashSenha(body.senha); delete body.senha; }
+                  if (!sessao.admin_conta && String(sessao.id) !== id)
+                          return sendJson(res, 403, { erro: 'Apenas administradores podem alterar outros colaboradores' });
                   if (body.admin !== undefined && body.admin_conta === undefined) {
                         body.admin_conta = body.admin ? 1 : 0; delete body.admin;
                   }
+                  // Quem não é administrador edita o próprio perfil, mas não as permissões nem o email de login
+                  if (!sessao.admin_conta) { delete body.admin_conta; delete body.ativo; delete body.email; }
+                  const erroColab = await prepararColaborador(body, id);
+                  if (erroColab) return sendJson(res, 409, { erro: erroColab });
                   const r = await sbFetch('colaboradores?id=eq.' + id, { method: 'PATCH', body, prefer: 'return=minimal' });
+                  colaboradoresCache.clear();
                   if (r.status >= 400) return sendJson(res, 400, { erro: (r.body && r.body.message) || 'Erro ao salvar colaborador' });
                   return sendJson(res, 200, { ok: true });
           }
           if (method === 'DELETE') {
+                  if (!sessao.admin_conta) return sendJson(res, 403, { erro: 'Apenas administradores podem desativar colaboradores' });
                   await sbFetch('colaboradores?id=eq.' + id, { method: 'PATCH', body: { ativo: 0 } });
+                  colaboradoresCache.clear();
                   return sendJson(res, 200, { ok: true });
           }
     }
@@ -1149,9 +1297,9 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/admin/auto-token' && method === 'POST') {
                                          try {
                                                const body = await readBody(req);
-                                               if (!ADMIN_SENHA || body.email !== ADMIN_EMAIL)
+                                               if (!ADMIN_SENHA || sessao.email !== ADMIN_EMAIL)
                                                      return sendJson(res, 403, { erro: 'Acesso negado' });
-                                               return sendJson(res, 200, { token: ADMIN_SENHA });
+                                               return sendJson(res, 200, { token: criarPasse({ tipo: 'adm' }, SESSAO_ADM_DURACAO) });
                                          } catch (e) { return sendJson(res, 500, { erro: e.message }); }
                                    }
 
@@ -1159,15 +1307,15 @@ const server = http.createServer(async (req, res) => {
                                          try {
                                                const body = await readBody(req);
                                                if (!ADMIN_SENHA) return sendJson(res, 503, { erro: 'Senha admin não configurada no servidor.' });
-                                               if (body.email !== ADMIN_EMAIL || body.senha !== ADMIN_SENHA)
+                                               if (body.email !== ADMIN_EMAIL || !iguaisSeguro(body.senha, ADMIN_SENHA))
                                                      return sendJson(res, 401, { erro: 'E-mail ou senha incorretos.' });
-                                               return sendJson(res, 200, { ok: true, token: ADMIN_SENHA });
+                                               return sendJson(res, 200, { ok: true, token: criarPasse({ tipo: 'adm' }, SESSAO_ADM_DURACAO) });
                                          } catch (e) { return sendJson(res, 500, { erro: e.message }); }
                                    }
 
                                    if (pathname === '/api/admin/dados') {
                                          const token = req.headers['x-admin-key'];
-                                         if (!ADMIN_SENHA || token !== ADMIN_SENHA)
+                                         if (!ADMIN_SENHA || !lerPasse(token, 'adm'))
                                                return sendJson(res, 401, { erro: 'Não autorizado.' });
                                          try {
                                                const [rContas, rColabs, rEmpresas, rNotas] = await Promise.all([
@@ -1196,24 +1344,6 @@ const server = http.createServer(async (req, res) => {
                                                      })),
                                                });
                                          } catch (e) { return sendJson(res, 500, { erro: e.message }); }
-                                   }
-
-                                   // ================================================================
-                                   // CONFIG
-                                   // ================================================================
-                                   if (pathname === '/api/config') {
-                                         if (method === 'GET') {
-                                               const r = await sbFetch('config?id=eq.1&select=*');
-                                               return sendJson(res, 200, (r.body && r.body[0]) || { grupos_integrados: [], grupos_por_empresa: {} });
-                                         }
-                                         if (method === 'PUT') {
-                                               const body = await readBody(req);
-                                               const updates = {};
-                                               if (Array.isArray(body.grupos_integrados)) updates.grupos_integrados = body.grupos_integrados;
-                                               await sbFetch('config?id=eq.1', { method: 'PATCH', body: updates });
-                                               const r = await sbFetch('config?id=eq.1&select=*');
-                                               return sendJson(res, 200, (r.body && r.body[0]) || {});
-                                         }
                                    }
 
                                    // ================================================================
@@ -1409,6 +1539,7 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/index.html') { res.writeHead(301, { Location: '/logado' }); res.end(); return; }
 
                                    let arquivo = path.join(PUBLIC, pathname === '/' ? 'login.html' : pathname);
+    if (!arquivo.startsWith(PUBLIC + path.sep)) return sendJson(res, 404, { erro: 'Endpoint não encontrado' });
     if (fs.existsSync(arquivo) && fs.statSync(arquivo).isDirectory()) arquivo = path.join(arquivo, 'index.html');
     if (fs.existsSync(arquivo)) return serveFile(res, arquivo);
     return sendJson(res, 404, { erro: 'Endpoint não encontrado' });
