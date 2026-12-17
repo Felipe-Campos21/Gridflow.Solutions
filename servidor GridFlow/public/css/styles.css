@@ -1345,6 +1345,35 @@ body {
 .desemp-sessao { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; padding: 5px 16px; }
 .desemp-acoes { margin-left: auto; display: flex; gap: 6px; }
 
+/* ── Status: meses da empresa ────────────────────────────────────────────── */
+/* grid-auto-rows 1fr deixa os 12 meses do mesmo tamanho */
+.status-meses { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); grid-auto-rows: 1fr; gap: 14px; }
+.st-mes { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: #fff; }
+.st-mes.atual { border-color: var(--brand-mid); box-shadow: 0 0 0 1px var(--brand-mid); }
+.st-mes-topo { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 1rem; }
+.st-mes-topo .btn { margin-left: auto; }
+.st-pct { font-weight: 700; }
+.st-secao { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 0.84rem; font-weight: 700; }
+.st-secao span { font-size: 0.76rem; padding: 1px 8px; border-radius: 10px; }
+.st-secao.falta { color: #b91c1c; } .st-secao.falta span { background: #fef2f2; }
+.st-secao.feito { color: #166534; } .st-secao.feito span { background: #f0fdf4; }
+.st-colunas { columns: 2 120px; column-gap: 10px; }
+.st-grupo { break-inside: avoid; margin-bottom: 8px; }
+.st-grupo-nome { font-size: 0.74rem; font-weight: 600; color: var(--text-secondary); padding: 2px 4px; }
+.st-item {
+  display: flex; align-items: flex-start; gap: 7px; width: 100%; padding: 4px; text-align: left; cursor: pointer;
+  background: none; border: none; border-radius: 6px; font: inherit; font-size: 0.88rem; line-height: 1.3; color: var(--text-primary);
+}
+.st-item:hover { background: #eff6ff; }
+.st-item small { font-size: 0.72rem; color: var(--text-secondary); }
+.st-marca {
+  flex-shrink: 0; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid #94a3b8; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; font-size: 0.68rem; font-weight: 700; color: #fff;
+}
+.st-item.ok .st-marca { background: #16a34a; border-color: #16a34a; }
+.st-item.na .st-marca { background: #64748b; border-color: #64748b; }
+.st-vazio { font-size: 0.84rem; color: var(--text-secondary); padding: 4px; }
+
 /* ── Responsive ──────────────────────────────────────────────────────────── */
 @media (max-width: 900px) {
   .dashboard-grid { grid-template-columns: 1fr; }

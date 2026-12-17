@@ -1048,21 +1048,24 @@ class GridFlowApp {
       btn.addEventListener('click', () => this.abrirModalAtividade(btn, empresaId)));
   }
 
-  abrirModalAtividade(btn, empresaId) {
+  // ctx só vem do Status: { empresa, periodo, historico, atividade, filiais }. Sem ele, vale o que está aberto no Checklist.
+  abrirModalAtividade(btn, empresaId, ctx = null) {
     if (!this.usuario) { alert('Selecione um usuário primeiro (canto inferior esquerdo)'); return; }
     const atividadeId = parseInt(btn.dataset.id);
     const status = btn.dataset.status;
     const nomeAtv = btn.dataset.nome || btn.textContent.trim();
     const grupo   = btn.dataset.grupo || '';
 
-    const empresa = this.filiais?.find(f => f.id === empresaId) || this.empresaSelecionada;
+    const empresa = ctx?.empresa || this.filiais?.find(f => f.id === empresaId) || this.empresaSelecionada;
+    const confirmar = novo => ctx ? this._confirmarAtividadeStatus(ctx, atividadeId, novo)
+                                  : this.confirmarAtividade(atividadeId, empresaId, novo, btn, grupo);
     document.getElementById('modal-atv-nome').textContent = nomeAtv;
     document.getElementById('modal-atv-empresa').textContent = empresa?.nome || '';
-    document.getElementById('modal-atv-periodo').textContent = this.periodo;
+    document.getElementById('modal-atv-periodo').textContent = ctx?.periodo || this.periodo;
 
-    const h = this._getHistorico(atividadeId, empresaId);
+    const h = ctx ? ctx.historico : this._getHistorico(atividadeId, empresaId);
     document.getElementById('modal-atv-obs').value = h?.observacao || '';
-    this._atvAnexosSaved = h?.anexos || [];
+    this._atvAnexosSaved = [...(h?.anexos || [])];
     this._atvAnexosPending = [];
     this._atualizarPreviewAtv();
     document.getElementById('modal-atv-file').onchange = (e) => {
@@ -1090,24 +1093,22 @@ class GridFlowApp {
     btns.appendChild(spacer);
 
     if (status === 'OK') {
-      btns.appendChild(mk('↩ Cancelar OK', 'background:#fefcbf;color:#744210;border:1px solid #f6e05e;', () =>
-        this.confirmarAtividade(atividadeId, empresaId, null, btn, grupo)));
+      btns.appendChild(mk('↩ Cancelar OK', 'background:#fefcbf;color:#744210;border:1px solid #f6e05e;', () => confirmar(null)));
     } else if (status === 'NA') {
-      btns.appendChild(mk('↩ Cancelar N/A', 'background:#fefcbf;color:#744210;border:1px solid #f6e05e;', () =>
-        this.confirmarAtividade(atividadeId, empresaId, null, btn, grupo)));
+      btns.appendChild(mk('↩ Cancelar N/A', 'background:#fefcbf;color:#744210;border:1px solid #f6e05e;', () => confirmar(null)));
     }
 
     btns.appendChild(mk('<span style="color:#000;font-weight:900;font-size:1rem">✕</span> Não Aplicável',
       'background:#e74c3c;color:white;',
-      () => this.confirmarAtividade(atividadeId, empresaId, 'Não Aplicável', btn, grupo)));
+      () => confirmar('Não Aplicável')));
 
     btns.appendChild(mk('✓ Registrar OK', 'background:#27ae60;color:white;',
-      () => this.confirmarAtividade(atividadeId, empresaId, 'OK', btn, grupo)));
+      () => confirmar('OK')));
 
     // Botão de descrição
     const descArea = document.getElementById('modal-atv-desc-area');
     const descBtn  = document.getElementById('btn-modal-atv-desc');
-    const atv = this._atividadesEmpresa?.find(a => a.atividade_id === atividadeId);
+    const atv = ctx ? ctx.atividade : this._atividadesEmpresa?.find(a => a.atividade_id === atividadeId);
 
     const _renderDescArea = (editando) => {
       const descAtual = atv?.descricao || '';
@@ -3807,11 +3808,15 @@ class GridFlowApp {
       </div>`;
   }
 
-  async _carregarStatus() {
+  async _carregarStatus(silencioso = false) {
     const el = document.getElementById('status-main-content');
-    if (el) el.innerHTML = '<div class="loading"></div>';
+    if (el && !silencioso) el.innerHTML = '<div class="loading"></div>';
     try {
       this._statusData = await this.api(`/api/status/geral?periodo=${encodeURIComponent(this.periodo)}`);
+      // Quem está aberto passa a usar os dados recém-carregados, e não os do mês anterior
+      const { geral, colaboradores } = this._statusData;
+      if (this._statusEmpresaDetalhe) this._statusEmpresaDetalhe = geral.find(e => e.empresa.id === this._statusEmpresaDetalhe.empresa.id) || null;
+      if (this._statusColabDetalhe) this._statusColabDetalhe = colaboradores.find(c => c.colaborador.id === this._statusColabDetalhe.colaborador.id) || null;
       this._renderStatusContent();
     } catch (e) {
       if (el) el.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><div class="empty-state-text">Erro ao carregar: ${e.message}</div></div>`;
@@ -3833,19 +3838,6 @@ class GridFlowApp {
     } else {
       this._renderStatusEmpresas();
     }
-  }
-
-  _renderPendentesDropdown(lista) {
-    const grupos = {};
-    for (const p of lista) {
-      const g = p.grupo || 'Geral';
-      if (!grupos[g]) grupos[g] = [];
-      grupos[g].push(p.nome);
-    }
-    return Object.entries(grupos).map(([grupo, atividades]) => `
-      <div class="pdrop-grupo">${grupo.toUpperCase()}</div>
-      ${atividades.map(nome => `<div class="pdrop-item" style="display:flex;align-items:center;gap:4px"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${nome}</div>`).join('')}
-    `).join('');
   }
 
   _statusColor(pct) {
@@ -4195,154 +4187,137 @@ class GridFlowApp {
       this._renderStatusContent();
     });
 
-    // Área principal: pendências do período + obrigações anuais + barras anuais
-    content.innerHTML = '<div class="loading"></div>';
+    // Só mostra "carregando" ao abrir; depois de marcar algo, troca direto para não perder a rolagem
+    if (String(content.dataset.empresa) !== String(empData.empresa.id) || !content.querySelector('.status-meses'))
+      content.innerHTML = '<div class="loading"></div>';
+    content.dataset.empresa = empData.empresa.id;
 
-    // Classifica atividades anuais (prazo efetivo "Anual") e seu status no ano corrente,
-    // para não misturá-las com as pendências mensais (ver empData.pendentes_lista)
-    let anuaisIds = new Set();
-    let obrigacoesAnuais = [];
-    let totalNaoAnual = empData.total;
+    const empresa = empData.empresa;
+    let atividades, historicoAno, filiais, integrados;
     try {
-      const [atividades, historicoAno] = await Promise.all([
-        this.api(`/api/empresas/${empData.empresa.id}/atividades`),
-        this.api(`/api/historico?empresa_id=${empData.empresa.id}&ano=${anoAtual}`)
+      [atividades, historicoAno, filiais, integrados] = await Promise.all([
+        this.api(`/api/empresas/${empresa.id}/atividades`),
+        this.api(`/api/historico?empresa_id=${empresa.id}&ano=${anoAtual}`),
+        this.api(`/api/empresas/${empresa.id}/filiais`),
+        this.api(`/api/empresas/${empresa.id}/grupos-integrados`)
       ]);
-      const habilitadas = atividades.filter(a => a.habilitada);
-      anuaisIds = this._idsAtividadesAnuais(habilitadas, empData.empresa.regime_tributario || '');
-      totalNaoAnual = habilitadas.length - anuaisIds.size;
+    } catch (e) {
+      if (this._statusEmpresaDetalhe === empData) content.innerHTML = `<div class="card desemp-vazio">Erro ao carregar: ${_txt(e.message)}</div>`;
+      return;
+    }
+    if (this._statusEmpresaDetalhe !== empData) return; // trocou de empresa enquanto carregava
 
-      const concluidasAno = new Set(
-        historicoAno.filter(h => h.status === 'OK' || h.status === 'Não Aplicável').map(h => h.atividade_id)
-      );
-      obrigacoesAnuais = habilitadas
-        .filter(a => anuaisIds.has(a.atividade_id))
-        .map(a => ({ nome: a.nome, grupo: a.grupo || 'Geral', concluida: concluidasAno.has(a.atividade_id) }));
-    } catch (e) { console.error(e); }
+    const habilitadas = atividades.filter(a => a.habilitada);
+    const anuaisIds   = this._idsAtividadesAnuais(habilitadas, empresa.regime_tributario || '');
+    const mensais     = habilitadas.filter(a => !anuaisIds.has(a.atividade_id));
+    const anuais      = habilitadas.filter(a => anuaisIds.has(a.atividade_id));
+    const registros   = {};   // '05/2026:12' -> registro
+    const registroAno = {};   // 12 -> registro de qualquer mês (atividades anuais)
+    historicoAno.forEach(h => { registros[h.periodo + ':' + h.atividade_id] ||= h; registroAno[h.atividade_id] ||= h; });
 
-    // Carrega dados anuais (grade mês a mês)
-    let anualData = null;
-    try {
-      const resp = await this.api(`/api/status/anual?ano=${anoAtual}`);
-      anualData = resp.empresas?.find(e => e.empresa.id === empData.empresa.id);
-    } catch {}
+    const itemHtml = (a, periodo, h) => {
+      const st = h ? (h.status === 'OK' ? 'ok' : 'na') : '';
+      const dica = h ? `${h.status}, por ${h.usuario || '—'} em ${h.data || '—'}${h.observacao ? '\n' + h.observacao : ''}` : 'Clique para preencher';
+      return `<button type="button" class="st-item ${st}" data-id="${a.atividade_id}" data-nome="${_txt(a.nome)}" data-grupo="${_txt(a.grupo)}"
+        data-status="${st.toUpperCase()}" data-periodo="${periodo}" title="${_txt(dica)}"><span class="st-marca">${st === 'ok' ? '✓' : st === 'na' ? '–' : ''}</span><span>${_txt(a.nome)}${st === 'na' ? ' <small>N/A</small>' : ''}${h?.observacao || h?.anexos?.length ? ' <small>com obs.</small>' : ''}</span></button>`;
+    };
+    const secaoHtml = (titulo, classe, lista, periodoDe, registroDe) => {
+      const grupos = {};
+      lista.forEach(a => { (grupos[a.grupo || 'Geral'] ||= []).push(a); });
+      return `
+        <div class="st-secao ${classe}">${titulo} <span>${lista.length}</span></div>
+        <div class="st-colunas">${Object.keys(grupos).sort().map(g => `
+          <div class="st-grupo"><div class="st-grupo-nome">${_txt(g)}</div>${grupos[g].map(a => itemHtml(a, periodoDe(a), registroDe(a))).join('')}</div>`).join('')
+          || `<div class="st-vazio">${classe === 'falta' ? 'Nada pendente' : 'Nada feito ainda'}</div>`}</div>`;
+    };
+    const blocoHtml = (lista, periodoDe, registroDe) =>
+      secaoHtml('Falta fazer', 'falta', lista.filter(a => !registroDe(a)), periodoDe, registroDe) +
+      secaoHtml('Feito', 'feito', lista.filter(a => registroDe(a)), periodoDe, registroDe);
 
-    const pendentesMensal = (empData.pendentes_lista || []).filter(p => !anuaisIds.has(p.id));
-
-    const pendentesHtml = pendentesMensal.length > 0 ? `
+    const anuaisHtml = !anuais.length ? '' : `
       <div class="card" style="margin-bottom:14px">
-        <div style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#e74c3c;margin-bottom:10px;display:flex;align-items:center;gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Pendências em ${this.periodo}</div>
-        ${this._renderPendentesDropdown(pendentesMensal).replace(/class="pdrop-/g, 'class="pdrop-inline pdrop-')}
-      </div>` : `
-      <div class="card" style="margin-bottom:14px;text-align:center;padding:20px">
-        <div style="color:#27ae60;font-size:1.1rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Tudo concluído em ${this.periodo}</div>
-        <div style="color:#a0aec0;font-size:0.82rem;margin-top:4px">Todas as atividades estão OK ou N/A</div>
+        <h3>Obrigações anuais ${anoAtual}</h3>
+        ${blocoHtml(anuais, a => registroAno[a.atividade_id]?.periodo || this.periodo, a => registroAno[a.atividade_id])}
       </div>`;
 
-    let anuaisHtml = '';
-    if (obrigacoesAnuais.length > 0) {
-      const gruposAnuais = {};
-      obrigacoesAnuais.forEach(a => { (gruposAnuais[a.grupo] = gruposAnuais[a.grupo] || []).push(a); });
-      anuaisHtml = `
-        <div class="card" style="margin-bottom:14px">
-          <div style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#718096;margin-bottom:10px;display:flex;align-items:center;gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#718096" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> Obrigações Anuais ${anoAtual}</div>
-          ${Object.entries(gruposAnuais).map(([g, itens]) => `
-            <div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#a0aec0;padding:6px 0 2px">${g.toUpperCase()}</div>
-            ${itens.map(a => a.concluida ? `
-              <div style="padding:3px 0;font-size:0.82rem;color:#27ae60;display:flex;align-items:center;gap:6px"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> ${a.nome} <span style="color:#a0aec0;font-weight:600;font-size:0.7rem">— concluída em ${anoAtual}</span></div>` : `
-              <div style="padding:3px 0;font-size:0.82rem;color:#4a5568;display:flex;align-items:center;gap:6px"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${a.nome}</div>`
-            ).join('')}
-          `).join('')}
-        </div>`;
-    }
+    let feitasAno = 0;
+    const mesesHtml = !mensais.length ? '<div class="desemp-vazio">Nenhuma atividade mensal habilitada para esta empresa</div>' : nomeMes.map((nome, i) => {
+      const per    = String(i + 1).padStart(2, '0') + '/' + anoAtual;
+      const reg    = a => registros[per + ':' + a.atividade_id];
+      const feitas = mensais.filter(reg).length;
+      const pct    = Math.round((feitas / mensais.length) * 100);
+      feitasAno += feitas;
+      return `
+        <section class="st-mes ${per === this.periodo ? 'atual' : ''}">
+          <div class="st-mes-topo">
+            <strong>${nome}</strong>
+            <span class="st-pct" style="color:${this._statusColor(pct)}">${pct}%</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-preencher="${per}" title="Preencher várias atividades deste mês">Preencher</button>
+          </div>
+          <div class="status-progress-track"><div class="status-progress-fill" style="width:${pct}%;background:${this._statusColor(pct)}"></div></div>
+          ${blocoHtml(mensais, () => per, reg)}
+        </section>`;
+    }).join('');
+    const totalAno = mensais.length * 12;
+    const pctAnual = totalAno ? Math.round((feitasAno / totalAno) * 100) : 0;
 
-    let anualHtml = '';
-    if (anualData) {
-      const meses = Object.entries(anualData.meses).map(([per, m]) => {
-        const pendentesFiltrado = (m.pendentes_lista || []).filter(p => !anuaisIds.has(p.id));
-        const total      = totalNaoAnual;
-        const concluidas = Math.max(total - pendentesFiltrado.length, 0);
-        const pct        = total > 0 ? Math.round((concluidas / total) * 100) : 0;
-        return [per, { ...m, pendentes_lista: pendentesFiltrado, pendentes: pendentesFiltrado.length, total, concluidas, pct }];
+    content.innerHTML = anuaisHtml + `
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <h3 style="margin:0">Visão mensal ${anoAtual}</h3>
+          <span style="font-size:1rem;font-weight:700;color:${this._statusColor(pctAnual)}">${pctAnual}% no ano</span>
+        </div>
+        <div class="status-progress-track" style="margin-bottom:16px">
+          <div class="status-progress-fill" style="width:${pctAnual}%;background:${this._statusColor(pctAnual)}"></div>
+        </div>
+        <div class="status-meses">${mesesHtml}</div>
+      </div>`;
+
+    content.querySelectorAll('.st-item').forEach(btn => btn.addEventListener('click', () => {
+      const id = parseInt(btn.dataset.id), periodo = btn.dataset.periodo;
+      this.abrirModalAtividade(btn, empresa.id, {
+        empresa, periodo, historico: registros[periodo + ':' + id],
+        atividade: atividades.find(a => a.atividade_id === id),
+        filiais: integrados.includes(btn.dataset.grupo || 'Geral') ? filiais : []
       });
-      const totalAtv  = meses.reduce((s, [, m]) => s + m.total, 0);
-      const totalConc = meses.reduce((s, [, m]) => s + m.concluidas, 0);
-      const pctAnual  = totalAtv > 0 ? Math.round((totalConc / totalAtv) * 100) : 0;
-      const corAnual  = this._statusColor(pctAnual);
+    }));
+    content.querySelectorAll('[data-preencher]').forEach(btn =>
+      btn.addEventListener('click', () => this._abrirModalPreencher([btn.dataset.preencher])));
+  }
 
-      const _pendListHtml = (lista) => {
-        const grupos = {};
-        for (const p of lista) { const g = p.grupo || 'Geral'; (grupos[g] = grupos[g] || []).push(p.nome); }
-        return Object.entries(grupos).map(([g, nomes]) =>
-          `<div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#a0aec0;margin-top:6px;margin-bottom:2px">${g}</div>` +
-          nomes.map(n => `<div style="font-size:0.78rem;color:#4a5568;padding:2px 0;display:flex;align-items:center;gap:4px"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${n}</div>`).join('')
-        ).join('');
-      };
+  // Grava o novo registro antes de apagar o antigo, para não perder nada se a gravação falhar
+  async _gravarMarcacao(dados, antigos) {
+    const novo = await this.api('/api/historico', { method: 'POST', body: JSON.stringify(dados) });
+    if (!novo?.id) throw new Error('o servidor não confirmou a gravação');
+    for (const h of antigos) await this.api(`/api/historico/${h.id}`, { method: 'DELETE' });
+  }
 
-      anualHtml = `
-        <div class="card">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-            <div style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#718096">Visão Mensal ${anoAtual}</div>
-            <span style="font-size:1rem;font-weight:700;color:${corAnual}">${pctAnual}% no ano</span>
-          </div>
-          <div class="status-progress-track" style="margin-bottom:16px">
-            <div class="status-progress-fill" style="width:${pctAnual}%;background:${corAnual}"></div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-            ${meses.map(([per, m], i) => {
-              if (m.total === 0) return `
-                <div style="border:1px solid #edf2f7;border-radius:10px;padding:10px;background:#f9fafb;opacity:.45">
-                  <div style="font-size:0.75rem;font-weight:600;color:#a0aec0;margin-bottom:6px">${nomeMes[i]}</div>
-                  <div style="height:5px;background:#edf2f7;border-radius:3px;margin-bottom:6px"></div>
-                  <div style="font-size:0.72rem;color:#a0aec0">Sem atividades</div>
-                </div>`;
-              const c = this._statusColor(m.pct);
-              const isPeriodoAtual = per === this.periodo;
-              const clicavel = m.pendentes > 0;
-              return `
-                <div class="mes-card-anual${clicavel ? ' mes-clicavel' : ''}" data-mesidx="${i}"
-                  style="border:1px solid ${isPeriodoAtual ? '#bee3f8' : '#e2e8f0'};border-radius:10px;padding:10px;
-                  background:${isPeriodoAtual ? '#ebf8ff' : '#fff'};
-                  cursor:${clicavel ? 'pointer' : 'default'};transition:box-shadow .15s,border-color .15s">
-                  <div style="font-size:0.75rem;font-weight:700;color:${isPeriodoAtual ? '#3498db' : '#4a5568'};margin-bottom:6px">${nomeMes[i]}</div>
-                  <div style="height:5px;background:#edf2f7;border-radius:3px;overflow:hidden;margin-bottom:6px">
-                    <div style="height:100%;width:${m.pct}%;background:${c};border-radius:3px;transition:width .4s"></div>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;align-items:center">
-                    <span style="font-weight:700;color:${c};font-size:0.82rem">${m.pct}%</span>
-                    ${clicavel
-                      ? `<span style="color:#e74c3c;font-size:0.7rem;display:flex;align-items:center;gap:2px"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>${m.pendentes} ▾</span>`
-                      : m.total > 0 ? '<span style="color:#27ae60;font-size:0.7rem;display:flex;align-items:center"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>' : ''}
-                  </div>
-                  ${clicavel ? `
-                    <div class="mes-pend-detail" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0">
-                      ${_pendListHtml(m.pendentes_lista)}
-                    </div>` : ''}
-                </div>`;
-            }).join('')}
-          </div>
-        </div>`;
+  // Confirmação do modal de atividade quando aberto pelo Status (qualquer empresa e mês)
+  async _confirmarAtividadeStatus(ctx, atividadeId, status) {
+    const observacao = document.getElementById('modal-atv-obs').value.trim();
+    const botoes = document.querySelectorAll('#modal-atv-btns button');
+    botoes.forEach(b => { b.disabled = true; });
+    try {
+      if (status === null) {
+        await this.api(`/api/historico/${ctx.historico.id}`, { method: 'DELETE' });
+      } else {
+        const anexos = [...this._atvAnexosSaved];
+        for (const arquivo of this._atvAnexosPending) anexos.push(await this._uploadAnexo(arquivo, `atv_${ctx.empresa.id}_${atividadeId}`));
+        const dados = { atividade_id: atividadeId, periodo: ctx.periodo, usuario: this.usuario, status, observacao, anexos,
+          ...this._dadosMarcacao(ctx.empresa.id, ctx.periodo) };
+        await this._gravarMarcacao({ ...dados, empresa_id: ctx.empresa.id }, ctx.historico ? [ctx.historico] : []);
+        for (const f of ctx.filiais) {
+          const antigos = (await this.api(`/api/historico?empresa_id=${f.id}&periodo=${encodeURIComponent(ctx.periodo)}`)).filter(h => h.atividade_id === atividadeId);
+          await this._gravarMarcacao({ ...dados, empresa_id: f.id }, antigos);
+        }
+      }
+      document.getElementById('modal-atividade').classList.remove('show');
+    } catch (e) {
+      console.error(e);
+      alert('Erro ao registrar: ' + e.message);
+      botoes.forEach(b => { b.disabled = false; });
     }
-
-    content.innerHTML = pendentesHtml + anuaisHtml + anualHtml;
-
-    content.querySelectorAll('.pdrop-grupo').forEach(el => {
-      el.style.cssText = 'font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#a0aec0;padding:6px 0 2px';
-    });
-    content.querySelectorAll('.pdrop-item').forEach(el => {
-      el.style.cssText = 'padding:3px 0;font-size:0.82rem;color:#4a5568;display:flex;align-items:center;gap:6px';
-    });
-
-    content.querySelectorAll('.mes-card-anual.mes-clicavel').forEach(card => {
-      card.addEventListener('click', () => {
-        const detail = card.querySelector('.mes-pend-detail');
-        if (!detail) return;
-        const isOpen = detail.style.display !== 'none';
-        detail.style.display = isOpen ? 'none' : 'block';
-        card.style.boxShadow = isOpen ? '' : '0 0 0 2px #e74c3c55';
-        card.style.borderColor = isOpen ? '' : '#e74c3c66';
-      });
-    });
+    if (this.currentTab === 'status') await this._carregarStatus(true);
   }
 
   _configurarEventosStatus() {
@@ -6038,7 +6013,7 @@ class GridFlowApp {
   }
 
   async _abrirModalPreencher(periodos) {
-    const empresa = this.empresaSelecionada;
+    const empresa = (this.currentTab === 'status' && this._statusEmpresaDetalhe?.empresa) || this.empresaSelecionada;
     if (!empresa) { alert('Abra o Checklist e selecione uma empresa primeiro.'); return; }
     document.getElementById('periodo-dropdown').classList.remove('show');
 
@@ -6148,18 +6123,12 @@ class GridFlowApp {
         await Promise.all(alvo.ids.map(async id => {
           const antigos = historico.filter(h => h.atividade_id === id);
           if (soVazias && antigos.length) { mantidas++; return; }
-          // Grava o novo antes de apagar o antigo, para não perder nada se a gravação falhar
-          const novo = await this.api('/api/historico', {
-            method: 'POST',
-            body: JSON.stringify({
-              empresa_id: alvo.empresa.id, atividade_id: id,
-              periodo, usuario: this.usuario, status, observacao, anexos,
-              ...this._dadosMarcacao(empresa.id, periodo)
-            })
-          });
-          if (!novo?.id) throw new Error('o servidor não confirmou a gravação');
+          await this._gravarMarcacao({
+            empresa_id: alvo.empresa.id, atividade_id: id,
+            periodo, usuario: this.usuario, status, observacao, anexos,
+            ...this._dadosMarcacao(empresa.id, periodo)
+          }, antigos);
           feitas++;
-          for (const h of antigos) await this.api(`/api/historico/${h.id}`, { method: 'DELETE' });
         }));
       }
       this._periodosSelecionados?.clear();
@@ -6174,7 +6143,8 @@ class GridFlowApp {
       this._preenchendo = false;
       this._atualizarModalPreencher();
       this.renderPeriodoDropdown();
-      await this.atualizarConteudo();
+      if (this.currentTab === 'status') await this._carregarStatus(true);
+      else await this.atualizarConteudo();
     }
   }
 }

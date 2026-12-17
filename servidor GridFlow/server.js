@@ -304,6 +304,7 @@ STATUS GERAL (status):
 - Visão geral de andamento de todas as empresas.
 - Mostra atividades concluídas, pendentes ou não iniciadas.
 - Filtre por colaborador ou regime tributário.
+- Ao abrir uma empresa, cada mês mostra o que falta fazer e o que já foi feito. Clique na atividade para registrar ou alterar, ou no botão Preencher do mês para marcar várias.
 
 DESEMPENHO (aba dentro de Relatório):
 - Tempo: quanto cada empresa consumiu no período, comparado com a média dos meses anteriores dela. Clique na empresa para ver, corrigir ou excluir os registros.
@@ -1101,7 +1102,7 @@ const server = http.createServer(async (req, res) => {
                                                q = 'historico?empresa_id=eq.' + empresa_id;
                                                if (periodo) q += '&periodo=eq.' + encodeURIComponent(periodo);
                                                else if (ano) q += '&periodo=like.' + encodeURIComponent('%/' + ano);
-                                               q += '&order=data.desc&limit=500';
+                                               q += '&order=data.desc&limit=1000';
                                          } else {
                                                q = contaId ? 'historico?conta_id=eq.' + contaId + '&order=data.desc&limit=100' : 'historico?order=data.desc&limit=100';
                                          }
