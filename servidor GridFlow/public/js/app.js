@@ -404,7 +404,7 @@ class GridFlowApp {
     const titles = { dashboard:'Checklist', atividades:'Gerenciador de Atividades',
       configurar:'Configurar Empresa', empresas:'Gerenciador de Empresas',
       colaboradores:'Colaboradores', status:'Status Geral', relatorio:'Relatórios',
-      mensagens:'Mensagens & Emails', desempenho:'Desempenho' };
+      mensagens:'Mensagens & Emails' };
     document.getElementById('topbar-title').textContent = titles[tab] || tab;
     this.renderizarConteudo();
   }
@@ -438,14 +438,10 @@ class GridFlowApp {
         this._configurarEventosStatus();
         await this._carregarStatus();
         break;
-      case 'desempenho':
-        content.innerHTML = this._renderDesempenhoShell();
-        await this._carregarDesempenho();
-        break;
       case 'relatorio':
         content.innerHTML = this._renderRelatorioShell();
         this._configurarEventosRelatorio();
-        await this._carregarRelatorio();
+        await this._abrirSubtabRelatorio(this._relatorioSubtab);
         break;
       case 'mensagens':
         content.innerHTML = this._renderMensagensShell();
@@ -4534,6 +4530,10 @@ class GridFlowApp {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               Histórico de Atividades
             </button>
+            <button class="rel-subtab-btn" data-subtab="desempenho" style="display:flex;align-items:center;gap:6px;padding:7px 16px;border-radius:8px;border:1.5px solid #e2e8f0;background:#fff;color:#4a5568;font-weight:600;cursor:pointer;font-size:0.85rem">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 15"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
+              Desempenho
+            </button>
           </div>
           <div id="rel-filtros-anotacoes">
             <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -4596,10 +4596,12 @@ class GridFlowApp {
             </div>
             <div id="hist-summary" style="margin-top:8px;font-size:0.8rem;color:#718096"></div>
           </div>
+          <div id="rel-filtros-desempenho" style="display:none">${this._htmlFiltrosDesempenho()}</div>
         </div>
         <div id="rel-lista" style="display:flex;flex-direction:column;gap:10px">
           <div class="loading"></div>
         </div>
+        <div id="desemp-corpo" style="display:none"></div>
       </div>`;
   }
 
@@ -4609,24 +4611,10 @@ class GridFlowApp {
     this._histPeriodo     = '';
     this._histAnoAtivo    = null;
 
-    document.getElementById('btn-rel-refresh')?.addEventListener('click', () => {
-      if (this._relatorioSubtab === 'historico') this._carregarHistorico();
-      else this._carregarRelatorio();
-    });
+    document.getElementById('btn-rel-refresh')?.addEventListener('click', () => this._abrirSubtabRelatorio(this._relatorioSubtab));
 
     document.querySelectorAll('.rel-subtab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.rel-subtab-btn').forEach(b => {
-          b.style.background = '#fff'; b.style.borderColor = '#e2e8f0'; b.style.color = '#4a5568';
-        });
-        btn.style.background = '#3498db'; btn.style.borderColor = '#3498db'; btn.style.color = '#fff';
-        this._relatorioSubtab = btn.dataset.subtab;
-        const isHist = this._relatorioSubtab === 'historico';
-        document.getElementById('rel-filtros-anotacoes').style.display = isHist ? 'none' : '';
-        document.getElementById('rel-filtros-historico').style.display = isHist ? '' : 'none';
-        if (isHist) this._carregarHistorico();
-        else this._carregarRelatorio();
-      });
+      btn.addEventListener('click', () => this._abrirSubtabRelatorio(btn.dataset.subtab));
     });
 
     document.querySelectorAll('.btn-rel-view').forEach(btn => {
@@ -4662,6 +4650,25 @@ class GridFlowApp {
         if (dd) dd.style.display = 'none';
       }
     });
+  }
+
+  // Abre (ou recarrega) uma aba do Relatório: anotacoes, historico ou desempenho
+  async _abrirSubtabRelatorio(subtab) {
+    this._relatorioSubtab = subtab;
+    document.querySelectorAll('.rel-subtab-btn').forEach(b => {
+      const ativo = b.dataset.subtab === subtab;
+      b.style.background  = ativo ? '#3498db' : '#fff';
+      b.style.borderColor = ativo ? '#3498db' : '#e2e8f0';
+      b.style.color       = ativo ? '#fff'    : '#4a5568';
+    });
+    ['anotacoes', 'historico', 'desempenho'].forEach(s => {
+      document.getElementById('rel-filtros-' + s).style.display = s === subtab ? '' : 'none';
+    });
+    document.getElementById('rel-lista').style.display    = subtab === 'desempenho' ? 'none' : 'flex';
+    document.getElementById('desemp-corpo').style.display = subtab === 'desempenho' ? '' : 'none';
+    if (subtab === 'desempenho') await this._carregarDesempenho();
+    else if (subtab === 'historico') await this._carregarHistorico();
+    else await this._carregarRelatorio();
   }
 
   _filtrarRelatorio() {

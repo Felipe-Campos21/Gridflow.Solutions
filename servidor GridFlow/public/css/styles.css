@@ -1321,7 +1321,7 @@ body {
 .tempo-alerta .btn { margin-left: 8px; }
 
 /* ── Desempenho ──────────────────────────────────────────────────────────── */
-.desempenho, #desemp-corpo { display: flex; flex-direction: column; gap: 16px; }
+#desemp-corpo { display: flex; flex-direction: column; gap: 16px; }
 .desemp-topo { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 #desemp-colab { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 7px; font: inherit; font-size: 0.85rem; background: #fff; }
 .desemp-resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }

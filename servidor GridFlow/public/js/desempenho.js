@@ -1,4 +1,4 @@
-// GridFlow Web - Controle de tempo e aba Desempenho (estende o GridFlowApp de app.js)
+// GridFlow Web - Controle de tempo e relatório de Desempenho (estende o GridFlowApp de app.js)
 
 const TEMPO_ALERTA = 3 * 3600; // relógio ligado sem pausa por mais que isso: provável esquecimento
 const _txt = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -136,7 +136,7 @@ Object.assign(GridFlowApp.prototype, {
       const total = t.segundos + this._tempoPassado(t);
       const ok = await this._acaoTempo(`/api/tempo/${t.id}/${acao}`, { method: 'POST' });
       if (ok && acao === 'finalizar') {
-        this._tempoAviso = { chave: empresa.id + '|' + periodo, texto: `Finalizado: ${this._fmtDuracao(total)} registrados` };
+        this._tempoAviso = { chave: empresa.id + '|' + periodo, texto: `Finalizado: ${this._fmtDuracao(total)} registrados. Veja em Relatório, na aba Desempenho.` };
         this._renderTempoBar();
       }
     }
@@ -157,25 +157,19 @@ Object.assign(GridFlowApp.prototype, {
     return true;
   },
 
-  // ── Aba Desempenho ────────────────────────────────────────────────────────
-  _renderDesempenhoShell() {
-    return `
-      <div class="desempenho">
-        <div class="card desemp-topo">
-          <div>
-            <div class="status-title">Desempenho</div>
-            <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong></div>
-          </div>
-          <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
-        </div>
-        <div id="desemp-corpo"><div class="loading"></div></div>
-      </div>`;
+  // ── Relatório > Desempenho ────────────────────────────────────────────────
+  _htmlFiltrosDesempenho() {
+    return `<div class="desemp-topo">
+      <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong>. Para ver outro mês, troque no topo da tela.</div>
+      <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
+    </div>`;
   },
 
   async _carregarDesempenho() {
     const pedido = this._desempPedido = (this._desempPedido || 0) + 1;
     const d = new Date(), hoje = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
     const col = this._desempColab || '';
+    document.getElementById('desemp-corpo').innerHTML = '<div class="loading"></div>';
     try {
       const dados = await this.api(`/api/relatorio/desempenho?periodo=${encodeURIComponent(this.periodo)}&hoje=${hoje}${col ? '&colaborador_id=' + col : ''}`);
       const cols = dados.admin ? await this.api('/api/colaboradores') : [];

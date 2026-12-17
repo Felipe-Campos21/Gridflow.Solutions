@@ -229,10 +229,9 @@ ABAS DISPONÍVEIS (use no campo "tab"):
 - configurar → Configurar atividades por empresa
 - empresas → Cadastro de empresas
 - colaboradores → Gerenciamento da equipe
-- relatorio → Relatório de anotações
+- relatorio → Relatórios: abas Anotações, Histórico de Atividades e Desempenho (tempo e prazos)
 - status → Status Geral
 - mensagens → Mensagens & Emails (templates, agendamento e histórico de envios)
-- desempenho → Desempenho (tempo gasto por empresa e cumprimento dos prazos)
 
 SELETORES PARA HIGHLIGHT (use no campo "highlight"):
 - Botão de período: #btn-periodo
@@ -244,7 +243,7 @@ SELETORES PARA HIGHLIGHT (use no campo "highlight"):
 - Aba Relatório: .nav-item[data-tab="relatorio"]
 - Aba Mensagens: .nav-item[data-tab="mensagens"]
 - Aba Status: .nav-item[data-tab="status"]
-- Aba Desempenho: .nav-item[data-tab="desempenho"]
+- Desempenho (dentro do Relatório, use com tab "relatorio"): .rel-subtab-btn[data-subtab="desempenho"]
 - Controle de tempo (no checklist, com uma empresa aberta): #tempo-bar
 - Avatar/troca de usuário: #user-switch
 - Busca de empresas: #emp-search
@@ -306,7 +305,7 @@ STATUS GERAL (status):
 - Mostra atividades concluídas, pendentes ou não iniciadas.
 - Filtre por colaborador ou regime tributário.
 
-DESEMPENHO (desempenho):
+DESEMPENHO (aba dentro de Relatório):
 - Tempo: quanto cada empresa consumiu no período, comparado com a média dos meses anteriores dela. Clique na empresa para ver, corrigir ou excluir os registros.
 - Prazos: mostra se cada grupo foi concluído adiantado, no dia ou atrasado. O dia limite é cadastrado em Atividades → Grupos & Prazos, só para grupos mensais.
 - Cada colaborador vê os próprios dados; o administrador vê os de todos.
