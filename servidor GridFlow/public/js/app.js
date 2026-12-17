@@ -58,6 +58,7 @@ class GridFlowApp {
     await this._sincronizarConfigConta();
     await this.carregarColaboradores(); // renderUserList() atualiza o avatar com a foto real
     this.iniciarAutoRefresh();
+    this.iniciarTempo();
     await this.carregarMinhasEmpresas();
     await this.renderizarConteudo();
   }
@@ -135,6 +136,8 @@ class GridFlowApp {
     document.getElementById('current-user').textContent = this.usuario;
     this._atualizarAvatarSidebar(item.dataset.nome, item.dataset.foto || '');
     this.closeUserModal();
+    this._receberTempo([]);
+    this.carregarTempo();
     await this.carregarMinhasEmpresas();
     await this.renderizarConteudo();
   }
@@ -401,7 +404,7 @@ class GridFlowApp {
     const titles = { dashboard:'Checklist', atividades:'Gerenciador de Atividades',
       configurar:'Configurar Empresa', empresas:'Gerenciador de Empresas',
       colaboradores:'Colaboradores', status:'Status Geral', relatorio:'Relatórios',
-      mensagens:'Mensagens & Emails' };
+      mensagens:'Mensagens & Emails', desempenho:'Desempenho' };
     document.getElementById('topbar-title').textContent = titles[tab] || tab;
     this.renderizarConteudo();
   }
@@ -435,6 +438,10 @@ class GridFlowApp {
         this._configurarEventosStatus();
         await this._carregarStatus();
         break;
+      case 'desempenho':
+        content.innerHTML = this._renderDesempenhoShell();
+        await this._carregarDesempenho();
+        break;
       case 'relatorio':
         content.innerHTML = this._renderRelatorioShell();
         this._configurarEventosRelatorio();
@@ -453,6 +460,7 @@ class GridFlowApp {
     if (this.currentTab === 'dashboard' && this.empresaSelecionada) {
       // Atualiza apenas os labels de período visíveis no DOM
       document.querySelectorAll('[data-periodo-label]').forEach(el => el.textContent = this.periodo);
+      this._renderTempoBar();
       // Recarrega dados para o novo período sem destruir a empresa selecionada
       await Promise.all([this.carregarAtividades(), this.carregarHistorico(), this.carregarNota(), this._recarregarFiliaisPeriodo()]);
     } else {
@@ -639,12 +647,13 @@ class GridFlowApp {
     const colRight = document.getElementById('db-col-right');
     if (!colRight) return;
 
+    const barraTempo = '<div class="card" id="tempo-bar"></div>';
     if (this.filiais.length > 0) {
       try { this._gruposIntegrados = await this.api(`/api/empresas/${empresa.id}/grupos-integrados`); }
       catch { this._gruposIntegrados = []; }
 
       // Layout: atividades da matriz em cima + filiais + histórico
-      colRight.innerHTML = `
+      colRight.innerHTML = barraTempo + `
         <div class="card" style="margin-bottom:16px">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
             <h3 style="margin:0">✅ Atividades</h3>
@@ -664,6 +673,7 @@ class GridFlowApp {
           </div>
           <div id="db-historico-lista"><div class="historico-vazio">Nenhum registro neste período</div></div>
         </div>`;
+      this._renderTempoBar();
 
       // Carrega atividades da matriz + filiais + histórico em paralelo
       const [filialHtml] = await Promise.all([
@@ -679,7 +689,8 @@ class GridFlowApp {
       }
     } else {
       this._gruposIntegrados = [];
-      colRight.innerHTML = this._renderColRightNormal();
+      colRight.innerHTML = barraTempo + this._renderColRightNormal();
+      this._renderTempoBar();
       await Promise.all([this.carregarAtividades(), this.carregarHistorico()]);
     }
     await this.carregarNota();
@@ -1183,7 +1194,8 @@ class GridFlowApp {
       const novo = await this.api('/api/historico', {
         method: 'POST',
         body: JSON.stringify({ empresa_id: empresaId, atividade_id: atividadeId,
-          periodo: this.periodo, usuario: this.usuario, status: novoStatus, observacao: obs, anexos })
+          periodo: this.periodo, usuario: this.usuario, status: novoStatus, observacao: obs, anexos,
+          ...this._dadosMarcacao(this.empresaSelecionada?.id, this.periodo) })
       });
       this._setHistorico(atividadeId, empresaId, novo);
 
@@ -1230,7 +1242,8 @@ class GridFlowApp {
           const novo = await this.api('/api/historico', {
             method: 'POST',
             body: JSON.stringify({ empresa_id: filial.id, atividade_id: atividadeId,
-              periodo: this.periodo, usuario: this.usuario, status, observacao: obs })
+              periodo: this.periodo, usuario: this.usuario, status, observacao: obs,
+              ...this._dadosMarcacao(this.empresaSelecionada?.id, this.periodo) })
           });
           this._setHistorico(atividadeId, filial.id, novo);
           const filialBtn = document.querySelector(
@@ -2235,6 +2248,8 @@ class GridFlowApp {
             const atvsGrupo = this._todasAtividades.filter(a => (a.grupo || 'Geral') === grupo);
             const prazo = cfg[grupo]?.prazo || '';
             const setor = cfg[grupo]?.setor || '';
+            const dia   = cfg[grupo]?.dia_limite || '';
+            const mesL  = cfg[grupo]?.mes_limite ?? 1;
             return `
               <div style="display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid #f0f0f0;flex-wrap:wrap">
                 <div style="flex:1;min-width:160px">
@@ -2256,6 +2271,17 @@ class GridFlowApp {
                     <option value="">— Sem prazo —</option>
                     ${_PRAZOS.map(p => `<option value="${p}"${prazo === p ? ' selected' : ''}>${p}</option>`).join('')}
                   </select>
+                </div>
+                <div class="grupo-limite" style="min-width:210px;visibility:${!prazo || prazo === 'Mensal' ? 'visible' : 'hidden'}">
+                  <div style="font-size:0.7rem;font-weight:600;color:#a0aec0;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Dia limite</div>
+                  <div style="display:flex;gap:6px">
+                    <input type="number" min="1" max="31" class="grupo-dia-input" value="${dia}" placeholder="Dia" aria-label="Dia limite"
+                      style="width:64px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:7px;font-size:0.85rem;color:#4a5568;background:#fff">
+                    <select class="grupo-mes-select" aria-label="Mês do dia limite"
+                      style="flex:1;padding:8px 10px;border:1px solid #e2e8f0;border-radius:7px;font-size:0.85rem;color:#4a5568;background:#fff">
+                      ${['do mesmo mês', 'do mês seguinte', 'de 2 meses depois'].map((t, i) => `<option value="${i}"${mesL === i ? ' selected' : ''}>${t}</option>`).join('')}
+                    </select>
+                  </div>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">
                   <div style="font-size:0.7rem;color:#a0aec0">${atvsGrupo.length} atividade${atvsGrupo.length !== 1 ? 's' : ''}</div>
@@ -2329,6 +2355,12 @@ class GridFlowApp {
       });
     });
 
+    // Dia limite só faz sentido para grupos mensais
+    document.querySelectorAll('.grupo-prazo-select').forEach(sel => sel.addEventListener('change', () => {
+      sel.closest('div[style*="border-bottom"]').querySelector('.grupo-limite').style.visibility =
+        !sel.value || sel.value === 'Mensal' ? 'visible' : 'hidden';
+    }));
+
     // Salvar grupo (nome + prazo)
     document.querySelectorAll('.btn-salvar-grupo').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -2337,7 +2369,9 @@ class GridFlowApp {
         const novoNome  = row.querySelector('.grupo-nome-input').value.trim();
         const novoPrazo = row.querySelector('.grupo-prazo-select').value;
         const novoSetor = (row.querySelector('.grupo-setor-input')?.value || '').trim();
+        const novoDia   = !novoPrazo || novoPrazo === 'Mensal' ? row.querySelector('.grupo-dia-input').value.trim() : '';
         if (!novoNome) { alert('O nome do grupo não pode ficar vazio'); return; }
+        if (novoDia && !(Number.isInteger(+novoDia) && +novoDia >= 1 && +novoDia <= 31)) { alert('O dia limite precisa ser de 1 a 31'); return; }
 
         // Prazo + Setor: salvar em localStorage
         const cfg = this._carregarGruposConfig();
@@ -2349,6 +2383,10 @@ class GridFlowApp {
         cfg[novoNome] = cfg[novoNome] || {};
         if (novoPrazo) cfg[novoNome].prazo = novoPrazo; else delete cfg[novoNome].prazo;
         if (novoSetor) cfg[novoNome].setor = novoSetor; else delete cfg[novoNome].setor;
+        if (novoDia) {
+          cfg[novoNome].dia_limite = +novoDia;
+          cfg[novoNome].mes_limite = +row.querySelector('.grupo-mes-select').value;
+        } else { delete cfg[novoNome].dia_limite; delete cfg[novoNome].mes_limite; }
         if (!Object.keys(cfg[novoNome]).length) delete cfg[novoNome];
         this._salvarGruposConfig(cfg);
 
@@ -5971,6 +6009,11 @@ class GridFlowApp {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !this._preenchendo) fechar(); });
     document.getElementById('btn-preencher-ok').addEventListener('click', () => this._preencherPeriodos('OK'));
     document.getElementById('btn-preencher-na').addEventListener('click', () => this._preencherPeriodos('Não Aplicável'));
+    document.getElementById('preencher-file').addEventListener('change', e => {
+      this._preencherAnexos.push(...e.target.files);
+      e.target.value = '';
+      this._atualizarPreviewPreencher();
+    });
     document.getElementById('preencher-todas').addEventListener('change', e => {
       modal.querySelectorAll('.preencher-atv').forEach(c => { c.checked = e.target.checked; });
       this._atualizarModalPreencher();
@@ -5980,6 +6023,11 @@ class GridFlowApp {
         e.target.closest('.preencher-bloco').querySelectorAll('.preencher-atv').forEach(c => { c.checked = e.target.checked; });
       this._atualizarModalPreencher();
     });
+  }
+
+  _atualizarPreviewPreencher() {
+    this._renderAnexosPreview('preencher-anexos', [], this._preencherAnexos,
+      i => { this._preencherAnexos.splice(i, 1); this._atualizarPreviewPreencher(); });
   }
 
   async _abrirModalPreencher(periodos) {
@@ -5993,6 +6041,10 @@ class GridFlowApp {
     document.getElementById('preencher-empresa').textContent = empresa.nome;
     document.getElementById('preencher-meses').innerHTML = this._preencherPeriodosSel.map(p => `<span class="preencher-mes">${p}</span>`).join('');
     document.getElementById('preencher-so-vazias').checked = true;
+    document.getElementById('preencher-obs').value = '';
+    this._preencherAnexos = [];
+    this._preencherFiliais = [];
+    this._atualizarPreviewPreencher();
     const lista = document.getElementById('preencher-lista');
     lista.innerHTML = '<div class="loading"></div>';
     document.getElementById('preencher-prazos').innerHTML = '';
@@ -6000,8 +6052,15 @@ class GridFlowApp {
     document.getElementById('modal-preencher').classList.add('show');
 
     try {
-      const atividades = (await this.api(`/api/empresas/${empresa.id}/atividades`)).filter(a => a.habilitada);
+      const [todas, filiais, integrados] = await Promise.all([
+        this.api(`/api/empresas/${empresa.id}/atividades`),
+        this.api(`/api/empresas/${empresa.id}/filiais`),
+        this.api(`/api/empresas/${empresa.id}/grupos-integrados`)
+      ]);
       if (this._preencherEmpresa !== empresa) return;
+      const atividades = todas.filter(a => a.habilitada);
+      const nasFiliais = g => filiais.length > 0 && integrados.includes(g);
+      this._preencherFiliais = filiais;
       const cfg        = this._carregarGruposConfig();
       const regimesCfg = this._carregarAtividadeRegimes();
       const prazoDe = a => {
@@ -6012,9 +6071,9 @@ class GridFlowApp {
       atividades.forEach(a => { (grupos[a.grupo || 'Geral'] ||= []).push(a); });
       lista.innerHTML = Object.keys(grupos).sort().map(g => `
         <div class="preencher-bloco">
-          <label class="preencher-linha preencher-titulo"><input type="checkbox" class="preencher-grupo">${g}</label>
+          <label class="preencher-linha preencher-titulo"><input type="checkbox" class="preencher-grupo">${g}${nasFiliais(g) ? `<span class="badge-integrado">+ ${filiais.length} ${filiais.length === 1 ? 'filial' : 'filiais'}</span>` : ''}</label>
           <div class="preencher-atvs">
-            ${grupos[g].map(a => `<label class="preencher-linha"><input type="checkbox" class="preencher-atv" value="${a.atividade_id}" data-prazo="${prazoDe(a)}">${a.nome}</label>`).join('')}
+            ${grupos[g].map(a => `<label class="preencher-linha"><input type="checkbox" class="preencher-atv" value="${a.atividade_id}" data-prazo="${prazoDe(a)}" data-filiais="${nasFiliais(g) ? 1 : ''}">${a.nome}</label>`).join('')}
           </div>
         </div>`).join('') || '<div class="historico-vazio">Nenhuma atividade habilitada para esta empresa</div>';
 
@@ -6045,8 +6104,9 @@ class GridFlowApp {
     marcar(document.getElementById('preencher-todas'), atvs);
 
     const n = atvs.filter(c => c.checked).length, m = this._preencherPeriodosSel?.length || 0;
+    const comFiliais = atvs.some(c => c.checked && c.dataset.filiais);
     document.getElementById('preencher-resumo').textContent = n
-      ? `${n} ${n === 1 ? 'atividade' : 'atividades'} em ${m} ${m === 1 ? 'mês' : 'meses'}`
+      ? `${n} ${n === 1 ? 'atividade' : 'atividades'} em ${m} ${m === 1 ? 'mês' : 'meses'}${comFiliais ? ', replicando os grupos integrados nas filiais' : ''}`
       : 'Escolha as atividades acima';
     ['btn-preencher-ok', 'btn-preencher-na'].forEach(id => { document.getElementById(id).disabled = !n || !!this._preenchendo; });
   }
@@ -6055,28 +6115,39 @@ class GridFlowApp {
     if (this._preenchendo) return;
     const empresa   = this._preencherEmpresa;
     const periodos  = this._preencherPeriodosSel;
-    const ids       = [...document.querySelectorAll('#modal-preencher .preencher-atv:checked')].map(c => parseInt(c.value));
+    const marcadas  = [...document.querySelectorAll('#modal-preencher .preencher-atv:checked')];
+    const ids       = marcadas.map(c => parseInt(c.value));
+    const idsFilial = marcadas.filter(c => c.dataset.filiais).map(c => parseInt(c.value));
+    const alvos     = [{ empresa, ids }, ...(idsFilial.length ? this._preencherFiliais : []).map(f => ({ empresa: f, ids: idsFilial }))];
+    const observacao = document.getElementById('preencher-obs').value.trim();
     const soVazias  = document.getElementById('preencher-so-vazias').checked;
     if (!ids.length) return;
-    if (!soVazias && !confirm(`Substituir o que já está preenchido nessas atividades de "${empresa.nome}"?\n\nAs observações e os anexos desses registros serão apagados.`)) return;
+    if (!soVazias && !confirm(`Substituir o que já está preenchido nessas atividades de "${empresa.nome}"${alvos.length > 1 ? ' e das filiais' : ''}?\n\nAs observações e os anexos desses registros serão apagados.`)) return;
 
     this._preenchendo = true;
     this._atualizarModalPreencher();
     const resumo = document.getElementById('preencher-resumo');
     let feitas = 0, mantidas = 0;
     try {
-      for (const periodo of periodos) {
-        resumo.textContent = `Preenchendo ${periodo}...`;
-        const historico = await this.api(`/api/historico?empresa_id=${empresa.id}&periodo=${encodeURIComponent(periodo)}`);
-        await Promise.all(ids.map(async id => {
+      // Envia os documentos uma vez só, antes de gravar; se algum falhar, nada é marcado
+      const anexos = [];
+      for (const arquivo of this._preencherAnexos) {
+        resumo.textContent = `Enviando ${arquivo.name}...`;
+        anexos.push(await this._uploadAnexo(arquivo, `lote_${empresa.id}`));
+      }
+      for (const periodo of periodos) for (const alvo of alvos) {
+        resumo.textContent = `Preenchendo ${periodo}${alvos.length > 1 ? ` em ${alvo.empresa.nome}` : ''}...`;
+        const historico = await this.api(`/api/historico?empresa_id=${alvo.empresa.id}&periodo=${encodeURIComponent(periodo)}`);
+        await Promise.all(alvo.ids.map(async id => {
           const antigos = historico.filter(h => h.atividade_id === id);
           if (soVazias && antigos.length) { mantidas++; return; }
           // Grava o novo antes de apagar o antigo, para não perder nada se a gravação falhar
           const novo = await this.api('/api/historico', {
             method: 'POST',
             body: JSON.stringify({
-              empresa_id: empresa.id, atividade_id: id,
-              periodo, usuario: this.usuario, status, observacao: '', anexos: []
+              empresa_id: alvo.empresa.id, atividade_id: id,
+              periodo, usuario: this.usuario, status, observacao, anexos,
+              ...this._dadosMarcacao(empresa.id, periodo)
             })
           });
           if (!novo?.id) throw new Error('o servidor não confirmou a gravação');

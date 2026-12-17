@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
+const { criarRotasTempo } = require('./tempo');
 
 const PORT = process.env.PORT || 5000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -231,6 +232,7 @@ ABAS DISPONÍVEIS (use no campo "tab"):
 - relatorio → Relatório de anotações
 - status → Status Geral
 - mensagens → Mensagens & Emails (templates, agendamento e histórico de envios)
+- desempenho → Desempenho (tempo gasto por empresa e cumprimento dos prazos)
 
 SELETORES PARA HIGHLIGHT (use no campo "highlight"):
 - Botão de período: #btn-periodo
@@ -242,6 +244,8 @@ SELETORES PARA HIGHLIGHT (use no campo "highlight"):
 - Aba Relatório: .nav-item[data-tab="relatorio"]
 - Aba Mensagens: .nav-item[data-tab="mensagens"]
 - Aba Status: .nav-item[data-tab="status"]
+- Aba Desempenho: .nav-item[data-tab="desempenho"]
+- Controle de tempo (no checklist, com uma empresa aberta): #tempo-bar
 - Avatar/troca de usuário: #user-switch
 - Busca de empresas: #emp-search
 
@@ -256,6 +260,8 @@ CHECKLIST (dashboard):
 - No painel de Anotações (lado esquerdo): pode preencher um Assunto (opcional) para nomear/classificar a anotação da empresa naquele período. O assunto aparece no relatório e pode ser filtrado.
 - "Configurar grupos integrados": define quais grupos, ao registrar na matriz, são automaticamente replicados nas filiais.
 - "Resetar": apaga todos os registros da empresa no período atual.
+- Controle de tempo: com a empresa aberta, use Iniciar, Pausar e Finalizar acima das atividades. Só um relógio fica ligado por pessoa; iniciar outra empresa pausa a anterior.
+- Preencher vários meses: no botão de período, marque as caixas dos meses e clique em Preencher. Dá para escolher grupos/atividades, escrever uma observação e anexar documentos para todas as marcações.
 - Empresas com filiais: ao selecionar a matriz, as atividades de todos os grupos integrados são replicadas automaticamente.
 
 ATIVIDADES (atividades):
@@ -299,6 +305,11 @@ STATUS GERAL (status):
 - Visão geral de andamento de todas as empresas.
 - Mostra atividades concluídas, pendentes ou não iniciadas.
 - Filtre por colaborador ou regime tributário.
+
+DESEMPENHO (desempenho):
+- Tempo: quanto cada empresa consumiu no período, comparado com a média dos meses anteriores dela. Clique na empresa para ver, corrigir ou excluir os registros.
+- Prazos: mostra se cada grupo foi concluído adiantado, no dia ou atrasado. O dia limite é cadastrado em Atividades → Grupos & Prazos, só para grupos mensais.
+- Cada colaborador vê os próprios dados; o administrador vê os de todos.
 
 TROCA DE USUÁRIO:
 - Clique no nome/avatar no canto inferior esquerdo da barra lateral.
@@ -528,6 +539,8 @@ function serveFile(res, filePath) {
 // ------------------------------------------------------------------
 // Servidor principal
 // ------------------------------------------------------------------
+const rotasTempo = criarRotasTempo({ sbFetch, readBody, sendJson });
+
 const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
           res.writeHead(204, {
@@ -557,6 +570,8 @@ const server = http.createServer(async (req, res) => {
                   return sendJson(res, 503, { erro: 'Serviço indisponível. Tente novamente em instantes.' });
         }
   }
+
+  if (sessao && await rotasTempo(req, res, pathname, parsed.query, sessao)) return;
 
                                    // ================================================================
                                    // AUTH: Registrar nova conta
@@ -1098,6 +1113,11 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/historico' && method === 'POST') {
                                          const body = await readBody(req);
                                          if (contaId) body.conta_id = contaId;
+                                         // Só liga a marcação ao relógio se ele ainda existir: a marcação nunca pode falhar por causa dele
+                                         if (body.tempo_sessao_id) {
+                                               const t = await sbFetch('tempo_sessoes?id=eq.' + (parseInt(body.tempo_sessao_id) || 0) + '&conta_id=eq.' + contaId + '&select=id');
+                                               if (t.status >= 400 || !t.body || !t.body[0]) delete body.tempo_sessao_id;
+                                         }
                                          if (!body.data) {
                                                const now = new Date();
                                                body.data = now.toLocaleDateString('pt-BR') + ' ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
