@@ -40,7 +40,6 @@ class GridFlowApp {
     this.usuario      = user.nome;
     this.usuarioEmail = (user.email || '').toLowerCase();
     this.contaId    = user.conta_id || null;
-    try { this._empresasFixadas = JSON.parse(localStorage.getItem('gridflow_fixadas_' + (user.conta_id || 'default')) || '[]'); } catch { this._empresasFixadas = []; }
     this.colaborador = { id: user.id, nome: user.nome, admin: user.admin, setor: user.setor || '' };
     document.getElementById('current-user').textContent = user.nome;
     // Avatar provisório com inicial — será substituído com foto ao carregar colaboradores
@@ -59,6 +58,9 @@ class GridFlowApp {
     await this.carregarColaboradores(); // renderUserList() atualiza o avatar com a foto real
     this.iniciarAutoRefresh();
     this.iniciarTempo();
+    await this.carregarFixadas();
+    // Outra aba ou outro computador pode ter mudado a lista
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.carregarFixadas(); });
     await this.carregarMinhasEmpresas();
     await this.renderizarConteudo();
   }
@@ -564,7 +566,7 @@ class GridFlowApp {
     document.addEventListener('click', e => {
       if (!e.target.closest('.search-box')) document.getElementById('db-search-results')?.classList.remove('show');
     });
-    document.querySelectorAll('.minha-empresa-item').forEach(el => {
+    document.querySelectorAll('.minha-empresa-item:not(.empresa-fixada-item)').forEach(el => {
       el.addEventListener('click', async () => {
         document.querySelectorAll('.minha-empresa-item').forEach(i => i.classList.remove('ativa'));
         el.classList.add('ativa');
@@ -609,7 +611,7 @@ class GridFlowApp {
             if (!this.minhasEmpresas.some(e => e.id == empresa.id) &&
                 !this._empresasFixadas.some(e => e.id == empresa.id)) {
               this._empresasFixadas.push(empresa);
-              this._salvarFixadas();
+              this._alterarFixada('/api/fixadas', { method: 'POST', body: JSON.stringify({ empresa_id: empresa.id }) });
               this._atualizarListaFixadas();
             }
             document.querySelectorAll('.minha-empresa-item, .empresa-fixada-item').forEach(i => i.classList.remove('ativa'));
@@ -629,6 +631,7 @@ class GridFlowApp {
     this._filtroPrazoFiliais = '';
     try { this.filiais = await this.api(`/api/empresas/${empresa.id}/filiais`); }
     catch { this.filiais = []; }
+    if (this.empresaSelecionada !== empresa) return; // removida ou trocada enquanto carregava
 
     const infoEl = document.getElementById('db-empresa-info');
     const notasEl = document.getElementById('db-notas-card');
@@ -693,8 +696,31 @@ class GridFlowApp {
     this._configurarBtnReset();
   }
 
-  _salvarFixadas() {
-    localStorage.setItem('gridflow_fixadas_' + (this.contaId || 'default'), JSON.stringify(this._empresasFixadas));
+  // A lista fica na conta da pessoa, e não no navegador: vale em qualquer aba ou computador.
+  // Cada alteração envia só a empresa adicionada ou removida, para uma aba antiga não regravar a lista inteira.
+  async carregarFixadas() {
+    try {
+      await this._filaFixadas;
+      let r = await this.api('/api/fixadas');
+      if (!r.salvo) {
+        // Primeira vez: traz a lista que existia só neste navegador
+        let antigas = [];
+        try { antigas = JSON.parse(localStorage.getItem('gridflow_fixadas_' + (this.contaId || 'default')) || '[]'); } catch {}
+        for (const e of antigas) {
+          try { await this.api('/api/fixadas', { method: 'POST', body: JSON.stringify({ empresa_id: e.id }) }); } catch {}
+        }
+        if (antigas.length) r = await this.api('/api/fixadas');
+      }
+      const mudou = r.empresas.map(e => e.id).join() !== this._empresasFixadas.map(e => e.id).join();
+      this._empresasFixadas = r.empresas;
+      if (mudou) this._atualizarListaFixadas();
+    } catch (e) { console.error('[Empresas buscadas]', e.message); }
+  }
+  _alterarFixada(endpoint, options) {
+    this._filaFixadas = Promise.resolve(this._filaFixadas).then(() => this.api(endpoint, options)).catch(e => {
+      alert(e.message);
+      setTimeout(() => this.carregarFixadas());
+    });
   }
 
   _atualizarListaFixadas() {
@@ -713,7 +739,7 @@ class GridFlowApp {
       <h3>Empresas Buscadas</h3>
       <div id="db-fixadas-lista">
         ${this._empresasFixadas.map(e => `
-          <div class="minha-empresa-item empresa-fixada-item" data-id="${e.id}" style="position:relative;padding-right:32px">
+          <div class="minha-empresa-item empresa-fixada-item ${this.empresaSelecionada?.id === e.id ? 'ativa' : ''}" data-id="${e.id}" style="position:relative;padding-right:32px">
             <div class="minha-empresa-item-icon">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </div>
@@ -744,7 +770,7 @@ class GridFlowApp {
         e.stopPropagation();
         const id = parseInt(btn.dataset.id);
         this._empresasFixadas = this._empresasFixadas.filter(ef => ef.id !== id);
-        this._salvarFixadas();
+        this._alterarFixada(`/api/fixadas/${id}`, { method: 'DELETE' });
         if (this.empresaSelecionada?.id === id) {
           this.empresaSelecionada = null;
           const infoEl = document.getElementById('db-empresa-info');

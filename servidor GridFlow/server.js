@@ -8,6 +8,7 @@ const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 const { criarRotasTempo } = require('./tempo');
+const { criarRotasFixadas } = require('./fixadas');
 
 const PORT = process.env.PORT || 5000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -540,6 +541,7 @@ function serveFile(res, filePath) {
 // Servidor principal
 // ------------------------------------------------------------------
 const rotasTempo = criarRotasTempo({ sbFetch, readBody, sendJson });
+const rotasFixadas = criarRotasFixadas({ sbFetch, readBody, sendJson });
 
 const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -572,6 +574,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (sessao && await rotasTempo(req, res, pathname, parsed.query, sessao)) return;
+  if (sessao && await rotasFixadas(req, res, pathname, sessao)) return;
 
                                    // ================================================================
                                    // AUTH: Registrar nova conta
@@ -999,7 +1002,7 @@ const server = http.createServer(async (req, res) => {
                                                return sendJson(res, 500, { erro: (r.body && r.body.message) || 'Erro ao carregar configurações' });
                                          }
                                          const cfg = {};
-                                         (r.body || []).forEach(row => { cfg[row.chave] = row.valor; });
+                                         (r.body || []).forEach(row => { if (CONFIG_CHAVES.includes(row.chave)) cfg[row.chave] = row.valor; });
                                          return sendJson(res, 200, cfg);
                                    }
 
