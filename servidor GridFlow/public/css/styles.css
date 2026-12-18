@@ -1354,6 +1354,11 @@ body {
 .desemp-tabela td { padding: 9px 10px; border-bottom: 1px solid #f1f5f9; }
 .desemp-tabela .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .desemp-cod { font-size: 0.75rem; color: var(--text-secondary); }
+.desemp-meses { display: flex; flex-wrap: wrap; gap: 4px; }
+.desemp-mes { font-size: 0.74rem; font-weight: 600; padding: 1px 8px; border-radius: 20px; background: #f1f5f9; color: #475569; white-space: nowrap; }
+.desemp-mes.atual { background: var(--brand-light); color: var(--brand); }
+.desemp-quando { font-size: 0.8rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.desemp-acoes { display: inline-flex; gap: 6px; }
 .desemp-abrir { background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .desemp-abrir::before { content: '▸'; display: inline-block; width: 16px; color: var(--text-secondary); }
 .desemp-abrir[aria-expanded="true"]::before { content: '▾'; }

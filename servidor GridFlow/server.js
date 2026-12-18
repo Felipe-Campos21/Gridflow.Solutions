@@ -1102,7 +1102,8 @@ const server = http.createServer(async (req, res) => {
                                          const { empresa_id, periodo, ano } = parsed.query;
                                          let q;
                                          if (empresa_id) {
-                                               q = 'historico?empresa_id=eq.' + empresa_id;
+                                               // Traz o nome da atividade junto: o histórico do Checklist mostra "—" sem ele
+                                               q = 'historico?select=*,atividades(nome)&empresa_id=eq.' + empresa_id;
                                                if (periodo) q += '&periodo=eq.' + encodeURIComponent(periodo);
                                                else if (ano) q += '&periodo=like.' + encodeURIComponent('%/' + ano);
                                                q += '&order=data.desc&limit=1000';
@@ -1110,7 +1111,9 @@ const server = http.createServer(async (req, res) => {
                                                q = contaId ? 'historico?conta_id=eq.' + contaId + '&order=data.desc&limit=100' : 'historico?order=data.desc&limit=100';
                                          }
                                          const r = await sbFetch(q);
-                                         return sendJson(res, 200, r.body || []);
+                                         const itens = Array.isArray(r.body) ? r.body.map(({ atividades, ...h }) =>
+                                               atividades === undefined ? h : { ...h, atividade_nome: atividades?.nome || null }) : [];
+                                         return sendJson(res, 200, itens);
                                    }
 
                                    if (pathname === '/api/historico' && method === 'POST') {

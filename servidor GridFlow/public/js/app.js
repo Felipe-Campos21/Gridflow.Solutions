@@ -1218,7 +1218,7 @@ class GridFlowApp {
         method: 'POST',
         body: JSON.stringify({ empresa_id: empresaId, atividade_id: atividadeId,
           periodo: this.periodo, usuario: this.usuario, status: novoStatus, observacao: obs, anexos,
-          ...this._dadosMarcacao(this.empresaSelecionada?.id, this.periodo) })
+          ...this._dadosMarcacao(this.empresaSelecionada?.id) })
       });
       this._setHistorico(atividadeId, empresaId, novo);
 
@@ -1266,7 +1266,7 @@ class GridFlowApp {
             method: 'POST',
             body: JSON.stringify({ empresa_id: filial.id, atividade_id: atividadeId,
               periodo: this.periodo, usuario: this.usuario, status, observacao: obs,
-              ...this._dadosMarcacao(this.empresaSelecionada?.id, this.periodo) })
+              ...this._dadosMarcacao(this.empresaSelecionada?.id) })
           });
           this._setHistorico(atividadeId, filial.id, novo);
           const filialBtn = document.querySelector(
@@ -4330,7 +4330,7 @@ class GridFlowApp {
         const anexos = [...this._atvAnexosSaved];
         for (const arquivo of this._atvAnexosPending) anexos.push(await this._uploadAnexo(arquivo, `atv_${ctx.empresa.id}_${atividadeId}`));
         const dados = { atividade_id: atividadeId, periodo: ctx.periodo, usuario: this.usuario, status, observacao, anexos,
-          ...this._dadosMarcacao(ctx.empresa.id, ctx.periodo) };
+          ...this._dadosMarcacao(ctx.empresa.id) };
         await this._gravarMarcacao({ ...dados, empresa_id: ctx.empresa.id }, ctx.historico ? [ctx.historico] : []);
         for (const f of ctx.filiais) {
           const antigos = (await this.api(`/api/historico?empresa_id=${f.id}&periodo=${encodeURIComponent(ctx.periodo)}`)).filter(h => h.atividade_id === atividadeId);
@@ -6152,7 +6152,7 @@ class GridFlowApp {
           await this._gravarMarcacao({
             empresa_id: alvo.empresa.id, atividade_id: id,
             periodo, usuario: this.usuario, status, observacao, anexos,
-            ...this._dadosMarcacao(empresa.id, periodo)
+            ...this._dadosMarcacao(empresa.id)
           }, antigos);
           feitas++;
         }));

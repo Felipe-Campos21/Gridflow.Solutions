@@ -93,40 +93,47 @@ function dataLimite(periodo, dia, mesesDepois) {
     return new Date(Date.UTC(ano, mes, Math.min(dia, ultimo))).toISOString().slice(0, 10);
 }
 
-// Soma o tempo por empresa no período e compara com a média dos meses anteriores dela
-function resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora, expediente = null }) {
-    const nomeCol = new Map(colaboradores.map(c => [c.id, c.nome]));
-    const porEmpresa = new Map();
-    for (const s of sessoes) {
-        if (!porEmpresa.has(s.empresa_id)) porEmpresa.set(s.empresa_id, { atuais: [], anteriores: {} });
-        const e = porEmpresa.get(s.empresa_id);
-        if (s.periodo === periodo) e.atuais.push(s);
-        else if (s.finalizado_em && chavePeriodo(s.periodo) < chavePeriodo(periodo))
-            e.anteriores[s.periodo] = (e.anteriores[s.periodo] || 0) + s.segundos;
-    }
-    const atvPorSessao = {};
-    for (const m of marcacoes) (atvPorSessao[m.tempo_sessao_id] ||= new Set()).add(m.atividade_id);
+// Mês (MM/AAAA) de um instante, no fuso do escritório
+function mesLocal(iso, fuso) {
+    const ms = Date.parse(iso), d = new Date(ms + deslocamento(fuso, ms));
+    return String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + d.getUTCFullYear();
+}
 
+// O cronômetro é por empresa, não por mês. Os meses (competências) de uma sessão vêm das atividades
+// marcadas com ela aberta. Registros antigos, de antes dessa regra, usam o período em que foram gravados.
+// Uma linha por sessão que tocou o período pedido; a média é a das sessões anteriores finalizadas da empresa.
+function resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora, expediente = null }) {
+    const fuso = (expediente && expediente.fuso) || 'America/Sao_Paulo';
+    const nomeCol = new Map(colaboradores.map(c => [c.id, c.nome]));
+    const empPorId = new Map(empresas.map(e => [e.id, e]));
+    const porSessao = {};
+    for (const m of marcacoes) {
+        const x = (porSessao[m.tempo_sessao_id] ||= {});
+        (x[m.periodo] ||= new Set()).add(m.atividade_id);
+    }
     const linhas = [];
-    for (const [id, e] of porEmpresa) {
-        if (!e.atuais.length) continue;
-        const emp = empresas.find(x => x.id === id) || {};
-        const anteriores = Object.values(e.anteriores);
+    for (const s of sessoes) {
+        const meses = Object.entries(porSessao[s.id] || {}).map(([p, atvs]) => ({ periodo: p, atividades: atvs.size }));
+        if (!meses.length && s.periodo) meses.push({ periodo: s.periodo, atividades: 0 });
+        // Sem nenhuma atividade marcada: aberta aparece em qualquer mês; finalizada, no mês em que terminou
+        const entra = meses.length ? meses.some(m => m.periodo === periodo)
+            : !s.finalizado_em || mesLocal(s.finalizado_em, fuso) === periodo;
+        if (!entra) continue;
+        const anteriores = sessoes.filter(o => o.empresa_id === s.empresa_id && o.id !== s.id && o.finalizado_em
+            && Date.parse(o.iniciado_em) < Date.parse(s.iniciado_em));
+        const emp = empPorId.get(s.empresa_id) || {};
         linhas.push({
-            empresa_id: id, empresa_nome: emp.nome || '—', empresa_codigo: emp.codigo_interno || '',
-            segundos: e.atuais.reduce((t, s) => t + segundosAtuais(s, agora, expediente), 0),
-            aberta: e.atuais.some(s => !s.finalizado_em),
-            atividades: new Set(e.atuais.flatMap(s => [...(atvPorSessao[s.id] || [])])).size,
-            media: anteriores.length ? Math.round(anteriores.reduce((a, b) => a + b, 0) / anteriores.length) : null,
-            meses_media: anteriores.length,
-            sessoes: e.atuais.map(s => ({
-                id: s.id, colaborador: nomeCol.get(s.colaborador_id) || '—', segundos: segundosAtuais(s, agora, expediente),
-                situacao: s.finalizado_em ? 'finalizada' : s.rodando_desde ? 'rodando' : 'pausada',
-                iniciado_em: s.iniciado_em, finalizado_em: s.finalizado_em || null, ajustado: s.ajustado
-            })).sort((a, b) => a.iniciado_em.localeCompare(b.iniciado_em))
+            id: s.id, empresa_id: s.empresa_id, empresa_nome: emp.nome || '—', empresa_codigo: emp.codigo_interno || '',
+            colaborador: nomeCol.get(s.colaborador_id) || '—',
+            segundos: segundosAtuais(s, agora, expediente),
+            situacao: s.finalizado_em ? 'finalizada' : s.rodando_desde ? 'rodando' : 'pausada',
+            aberta: !s.finalizado_em, iniciado_em: s.iniciado_em, finalizado_em: s.finalizado_em || null, ajustado: s.ajustado,
+            meses: meses.sort((a, b) => chavePeriodo(a.periodo).localeCompare(chavePeriodo(b.periodo))),
+            media: anteriores.length ? Math.round(anteriores.reduce((t, o) => t + o.segundos, 0) / anteriores.length) : null,
+            sessoes_media: anteriores.length
         });
     }
-    return linhas.sort((a, b) => b.segundos - a.segundos);
+    return linhas.sort((a, b) => a.empresa_nome.localeCompare(b.empresa_nome) || Date.parse(a.iniciado_em) - Date.parse(b.iniciado_em));
 }
 
 // Situação de cada empresa + grupo mensal com dia limite cadastrado
@@ -225,7 +232,7 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
             consultarTudo('tempo_sessoes?' + cid + (colId ? '&colaborador_id=eq.' + colId : '') + '&order=id.asc'),
             consultarTudo('empresas?' + cid + '&select=id,nome,codigo_interno&order=id.asc'),
             consultarTudo('colaboradores?' + cid + '&select=id,nome&order=id.asc'),
-            consultarTudo('historico?' + cid + '&periodo=eq.' + encodeURIComponent(periodo) + '&tempo_sessao_id=not.is.null&select=tempo_sessao_id,atividade_id&order=id.asc'),
+            consultarTudo('historico?' + cid + '&tempo_sessao_id=not.is.null&select=tempo_sessao_id,atividade_id,periodo&order=id.asc'),
             lerExpediente(contaId)
         ]);
         return resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora: Date.now(), expediente });
@@ -288,19 +295,20 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
         }
 
         if (pathname === '/api/tempo/iniciar' && method === 'POST') {
+            // O relógio é da empresa, não do mês: as atividades marcadas com ele aberto dizem as competências
             const empresaId = Number(body.empresa_id);
-            if (!empresaId || !PERIODO_VALIDO.test(body.periodo)) return sendJson(res, 400, { erro: 'Empresa ou período inválido' });
+            if (!empresaId) return sendJson(res, 400, { erro: 'Empresa inválida' });
             const [doCol, exp] = await Promise.all([
                 consultar('tempo_sessoes?conta_id=eq.' + contaId + '&colaborador_id=eq.' + colId + '&finalizado_em=is.null'),
                 lerExpediente(contaId)
             ]);
-            const atual = doCol.find(s => s.empresa_id === empresaId && s.periodo === body.periodo);
+            const atual = doCol.find(s => s.empresa_id === empresaId);
             for (const s of doCol) if (s.rodando_desde && s !== atual) await parar(s, exp);
             const agora = new Date().toISOString();
             if (!atual) {
                 await consultar('tempo_sessoes', {
                     method: 'POST', prefer: 'return=minimal',
-                    body: { conta_id: contaId, colaborador_id: colId, empresa_id: empresaId, periodo: body.periodo, rodando_desde: agora }
+                    body: { conta_id: contaId, colaborador_id: colId, empresa_id: empresaId, rodando_desde: agora }
                 });
             } else if (!atual.rodando_desde) {
                 await atualizar('id=eq.' + atual.id + '&rodando_desde=is.null&finalizado_em=is.null', { rodando_desde: agora });

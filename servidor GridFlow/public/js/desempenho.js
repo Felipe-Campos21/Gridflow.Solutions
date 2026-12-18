@@ -42,8 +42,6 @@ Object.assign(GridFlowApp.prototype, {
     document.getElementById('tempo-chip').addEventListener('click', () => {
       const t = this._tempoLigado();
       if (!t?.empresa) return;
-      this.periodo = t.periodo;
-      document.getElementById('periodo-display').textContent = t.periodo;
       this.empresaSelecionada = t.empresa;
       this.mudarTab('dashboard');
     });
@@ -53,9 +51,9 @@ Object.assign(GridFlowApp.prototype, {
   },
 
   _tempoLigado() { return (this._tempo || []).find(t => t.rodando); },
-  _tempoDaTela() {
-    return (this._tempo || []).find(t => t.empresa_id === this.empresaSelecionada?.id && t.periodo === this.periodo);
-  },
+  // O relógio é por empresa, em qualquer mês: o mês de cada atividade marcada fica no histórico
+  _tempoDaEmpresa(empresaId) { return (this._tempo || []).find(t => t.empresa_id === empresaId); },
+  _tempoDaTela() { return this._tempoDaEmpresa(this.empresaSelecionada?.id); },
   // Segundos desde a última leitura do servidor. No modo automático só conta dentro do expediente,
   // e para na hora em que o expediente acaba (muda_em); aí o relógio é recarregado do servidor.
   _tempoPassado(t) {
@@ -77,12 +75,12 @@ Object.assign(GridFlowApp.prototype, {
     return 'Pausado automaticamente: fora do expediente.' + (t.muda_em != null ? ` Volta a contar ${this._horaMudanca(t)}.` : '');
   },
 
-  // Campos comuns a toda marcação: hora local de quem marcou e, se for o caso, o relógio ligado.
-  // empresaId é a empresa aberta na tela (a matriz, quando a marcação é de uma filial).
-  _dadosMarcacao(empresaId, periodo) {
-    const d = new Date(), t = this._tempoLigado();
+  // Campos comuns a toda marcação: hora local de quem marcou e, se houver, o relógio aberto dessa empresa
+  // (ligado ou pausado, de qualquer mês). empresaId é a empresa aberta na tela (a matriz, quando a marcação é de uma filial).
+  _dadosMarcacao(empresaId) {
+    const d = new Date(), t = this._tempoDaEmpresa(empresaId);
     const data = d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    return t && t.empresa_id === empresaId && t.periodo === periodo ? { data, tempo_sessao_id: t.id } : { data };
+    return t ? { data, tempo_sessao_id: t.id } : { data };
   },
 
   async _acaoTempo(endpoint, options) {
@@ -107,7 +105,7 @@ Object.assign(GridFlowApp.prototype, {
     document.getElementById('tempo-chip').style.display = ligado ? '' : 'none';
     const bar = document.getElementById('tempo-bar');
     if (bar && this.empresaSelecionada) {
-      const t = this._tempoDaTela(), chave = this.empresaSelecionada.id + '|' + this.periodo;
+      const t = this._tempoDaTela(), chave = String(this.empresaSelecionada.id);
       const aviso = this._tempoAviso?.chave === chave ? this._tempoAviso.texto : '';
       const btn = (acao, classe, texto) => `<button class="btn ${classe} btn-sm" data-tempo="${acao}" ${this._tempoOcupado ? 'disabled' : ''}>${texto}</button>`;
       bar.innerHTML = `
@@ -116,8 +114,8 @@ Object.assign(GridFlowApp.prototype, {
           <span class="tempo-relogio" data-relogio="tela"></span>
           <span class="tempo-texto">${t?.rodando ? this._textoRodando(t) : t ? 'Pausado'
             : aviso ? _txt(aviso)
-            : ligado ? `Relógio ligado em ${_txt(ligado.empresa?.nome)} (${ligado.periodo}). Iniciar aqui pausa lá.`
-            : 'Inicie para registrar o tempo desta empresa'}</span>
+            : ligado ? `Relógio ligado em ${_txt(ligado.empresa?.nome)}. Iniciar aqui pausa lá.`
+            : 'Inicie para registrar o tempo desta empresa. Vale para todos os meses que você marcar.'}</span>
           ${!t ? btn('iniciar', 'btn-primary', 'Iniciar')
             : (t.rodando ? btn('pausar', 'btn-secondary', 'Pausar') : btn('iniciar', 'btn-primary', 'Continuar')) +
               btn('finalizar', 'btn-success', 'Finalizar')}
@@ -153,12 +151,12 @@ Object.assign(GridFlowApp.prototype, {
   },
 
   async _clicarTempo(acao) {
-    const t = this._tempoDaTela(), empresa = this.empresaSelecionada, periodo = this.periodo;
+    const t = this._tempoDaTela(), empresa = this.empresaSelecionada;
     if (acao === 'config') return this._abrirConfigTempo();
     this._tempoAviso = null;
     if (acao === 'iniciar') {
       await this._acaoTempo('/api/tempo/iniciar', {
-        method: 'POST', body: JSON.stringify({ empresa_id: empresa.id, periodo, colaborador_id: this.colaborador.id })
+        method: 'POST', body: JSON.stringify({ empresa_id: empresa.id, colaborador_id: this.colaborador.id })
       });
     } else if (acao === 'corrigir') {
       await this._corrigirTempo(t.id, t.segundos + this._tempoPassado(t), true);
@@ -166,7 +164,7 @@ Object.assign(GridFlowApp.prototype, {
       const total = t.segundos + this._tempoPassado(t);
       const ok = await this._acaoTempo(`/api/tempo/${t.id}/${acao}`, { method: 'POST' });
       if (ok && acao === 'finalizar') {
-        this._tempoAviso = { chave: empresa.id + '|' + periodo, texto: `Finalizado: ${this._fmtDuracao(total)} registrados. Veja em Relatório, na aba Desempenho.` };
+        this._tempoAviso = { chave: String(empresa.id), texto: `Finalizado: ${this._fmtDuracao(total)} registrados. Veja em Relatório, na aba Desempenho.` };
         this._renderTempoBar();
       }
     }
@@ -287,7 +285,7 @@ Object.assign(GridFlowApp.prototype, {
   // ── Relatório > Desempenho ────────────────────────────────────────────────
   _htmlFiltrosDesempenho() {
     return `<div class="desemp-topo">
-      <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong>. Para ver outro mês, troque no topo da tela.</div>
+      <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong>. Aparecem as sessões de trabalho com atividades deste mês. Para ver outro mês, troque no topo da tela.</div>
       <div style="display:flex;gap:8px;align-items:center">
         <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
         <button class="btn btn-secondary btn-sm" id="desemp-config-tempo">Configurar cronômetro</button>
@@ -321,9 +319,9 @@ Object.assign(GridFlowApp.prototype, {
     }
   },
 
-  // Compara com a média dos meses anteriores da própria empresa. Até 20% de diferença conta como "na média".
+  // Compara a sessão com a média das sessões anteriores da própria empresa. Até 20% de diferença conta como "na média".
   _compararMedia(l) {
-    if (!l.media) return { texto: 'Sem meses anteriores', classe: '' };
+    if (!l.media) return { texto: 'Sem sessões anteriores', classe: '' };
     const dif = l.segundos - l.media, pct = dif / l.media;
     if (pct > 0.2) return { texto: `${this._fmtDuracao(dif)} a mais`, classe: 'ruim' };
     if (l.aberta) return { texto: 'Em andamento', classe: '' };
@@ -347,7 +345,7 @@ Object.assign(GridFlowApp.prototype, {
     const item = (rotulo, valor) => `<div class="card desemp-numero"><div>${rotulo}</div><strong>${valor}</strong></div>`;
     return `<div class="desemp-resumo">
       ${item('Tempo registrado', total ? this._fmtDuracao(total) : '—')}
-      ${item('Empresas acima da média', tempo.length ? `${acima} de ${tempo.length}` : '—')}
+      ${item('Sessões acima da média', tempo.length ? `${acima} de ${tempo.length}` : '—')}
       ${item('Grupos concluídos no prazo', concluidos.length ? `${emDia} de ${concluidos.length}` : '—')}
       ${item('Grupos vencidos e pendentes', prazos.configurado ? vencidos : '—')}
     </div>`;
@@ -361,30 +359,28 @@ Object.assign(GridFlowApp.prototype, {
     const situacoes = { rodando: 'Contando', pausada: 'Pausado', finalizada: 'Finalizado' };
     return `<div class="card">
       <h3>Tempo por empresa</h3>
-      ${!linhas.length ? '<div class="desemp-vazio">Nenhum tempo registrado neste período. Abra uma empresa no Checklist e clique em Iniciar.</div>' : `
+      ${!linhas.length ? '<div class="desemp-vazio">Nenhuma sessão com atividades deste período. Abra uma empresa no Checklist, clique em Iniciar e marque as atividades.</div>' : `
       <div class="desemp-rolagem"><table class="desemp-tabela">
-        <thead><tr><th>Empresa</th><th class="num">Atividades marcadas</th><th class="num">Tempo</th><th class="num">Média anterior</th><th>Comparação</th></tr></thead>
+        <thead><tr><th>Empresa</th><th>Meses trabalhados</th><th>Início → Fim</th><th class="num">Tempo</th><th class="num">Média anterior</th><th>Comparação</th><th></th></tr></thead>
         <tbody>${linhas.map(l => {
           const c = this._compararMedia(l);
+          const meses = l.meses.length ? l.meses.map(m => {
+            const atual = m.periodo === this.periodo;
+            return `<span class="desemp-mes ${atual ? 'atual' : ''}" title="${m.atividades} ${m.atividades === 1 ? 'atividade marcada' : 'atividades marcadas'}">${_txt(m.periodo)}${m.atividades ? ` (${m.atividades})` : ''}</span>`;
+          }).join('') : '<span class="desemp-cod">Nenhuma atividade marcada ainda</span>';
           return `
           <tr>
-            <td><button class="desemp-abrir" aria-expanded="false" title="Ver registros">${this._htmlEmpresa(l)}</button></td>
-            <td class="num">${l.atividades}</td>
-            <td class="num"><strong>${this._fmtDuracao(l.segundos)}</strong></td>
-            <td class="num" ${l.media ? `title="Média de ${l.meses_media} ${l.meses_media === 1 ? 'mês' : 'meses'}"` : ''}>${l.media ? this._fmtDuracao(l.media) : '—'}</td>
+            <td>${this._htmlEmpresa(l)}<div class="desemp-cod">${_txt(l.colaborador)}</div></td>
+            <td><div class="desemp-meses">${meses}</div></td>
+            <td class="desemp-quando">${this._fmtDataHora(l.iniciado_em)} →<br>${l.finalizado_em ? this._fmtDataHora(l.finalizado_em) : situacoes[l.situacao].toLowerCase()}</td>
+            <td class="num"><strong>${this._fmtDuracao(l.segundos)}</strong>${l.ajustado ? '<div class="desemp-cod">corrigido</div>' : ''}</td>
+            <td class="num" ${l.media ? `title="Média de ${l.sessoes_media} ${l.sessoes_media === 1 ? 'sessão anterior' : 'sessões anteriores'}"` : ''}>${l.media ? this._fmtDuracao(l.media) : '—'}</td>
             <td><span class="desemp-selo ${c.classe}">${c.texto}</span></td>
-          </tr>
-          <tr class="desemp-detalhe" hidden><td colspan="5">
-            ${l.sessoes.map(s => `<div class="desemp-sessao">
-              <span>${this._fmtDataHora(s.iniciado_em)} → ${s.finalizado_em ? this._fmtDataHora(s.finalizado_em) : 'em andamento'}</span>
-              <span>${_txt(s.colaborador)}</span>
-              <span><strong>${this._fmtDuracao(s.segundos)}</strong> · ${situacoes[s.situacao]}${s.ajustado ? ' · corrigido' : ''}</span>
-              <span class="desemp-acoes">
-                <button class="btn btn-secondary btn-sm" data-corrigir="${s.id}" data-segundos="${s.segundos}" data-aberto="${s.situacao === 'rodando' ? 1 : ''}">Corrigir</button>
-                <button class="btn btn-secondary btn-sm" data-excluir="${s.id}">Excluir</button>
-              </span>
-            </div>`).join('')}
-          </td></tr>`;
+            <td><span class="desemp-acoes">
+              <button class="btn btn-secondary btn-sm" data-corrigir="${l.id}" data-segundos="${l.segundos}" data-aberto="${l.situacao === 'rodando' ? 1 : ''}">Corrigir</button>
+              <button class="btn btn-secondary btn-sm" data-excluir="${l.id}">Excluir</button>
+            </span></td>
+          </tr>`;
         }).join('')}</tbody>
       </table></div>`}
     </div>`;
@@ -414,11 +410,6 @@ Object.assign(GridFlowApp.prototype, {
   },
 
   _ligarEventosDesempenho(corpo) {
-    corpo.querySelectorAll('.desemp-abrir').forEach(b => b.addEventListener('click', () => {
-      const detalhe = b.closest('tr').nextElementSibling;
-      detalhe.hidden = !detalhe.hidden;
-      b.setAttribute('aria-expanded', String(!detalhe.hidden));
-    }));
     corpo.querySelectorAll('[data-corrigir]').forEach(b => b.addEventListener('click', async () => {
       if (await this._corrigirTempo(b.dataset.corrigir, Number(b.dataset.segundos), !!b.dataset.aberto)) this._carregarDesempenho();
     }));
