@@ -316,10 +316,20 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
             return sendJson(res, 200, await abertas(contaId, colId));
         }
 
-        const m = pathname.match(/^\/api\/tempo\/(\d+)(?:\/(pausar|finalizar))?$/);
+        const m = pathname.match(/^\/api\/tempo\/(\d+)(?:\/(pausar|finalizar|atividades))?$/);
         if (m) {
             const s = (await consultar('tempo_sessoes?id=eq.' + m[1] + '&conta_id=eq.' + contaId))[0];
             if (!s || (!sessao.admin_conta && s.colaborador_id !== sessao.id)) return sendJson(res, 404, { erro: 'Registro de tempo não encontrado' });
+            // O que foi marcado com esta sessão aberta, do mais antigo para o mais novo
+            if (m[2] === 'atividades' && method === 'GET') {
+                const itens = await consultarTudo('historico?tempo_sessao_id=eq.' + s.id + '&conta_id=eq.' + contaId +
+                    '&select=id,empresa_id,periodo,status,data,observacao,usuario,atividades(nome,grupo),empresas(nome)&order=id.asc');
+                return sendJson(res, 200, itens.map(({ atividades, empresas, ...h }) => ({
+                    ...h, atividade_nome: atividades?.nome || null, atividade_grupo: atividades?.grupo || null,
+                    filial: h.empresa_id !== s.empresa_id ? empresas?.nome || null : null
+                })));
+            }
+            if (m[2] === 'atividades') return sendJson(res, 404, { erro: 'Endpoint não encontrado' });
             if (m[2] && method === 'POST') {
                 if (!s.finalizado_em) await parar(s, await lerExpediente(contaId), m[2] === 'finalizar' ? { finalizado_em: new Date().toISOString() } : {});
             } else if (!m[2] && method === 'PUT') {

@@ -286,7 +286,8 @@ Object.assign(GridFlowApp.prototype, {
   _htmlFiltrosDesempenho() {
     return `<div class="desemp-topo">
       <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong>. Aparecem as sessões de trabalho com atividades deste mês. Para ver outro mês, troque no topo da tela.</div>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="desemp-busca" type="search" placeholder="Buscar empresa ou código..." autocomplete="off" aria-label="Buscar empresa">
         <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
         <button class="btn btn-secondary btn-sm" id="desemp-config-tempo">Configurar cronômetro</button>
       </div>
@@ -311,8 +312,13 @@ Object.assign(GridFlowApp.prototype, {
         sel.onchange = () => { this._desempColab = sel.value; this._carregarDesempenho(); };
       }
       document.getElementById('desemp-config-tempo').onclick = () => this._abrirConfigTempo();
-      corpo.innerHTML = this._htmlResumo(dados) + this._htmlTempo(dados.tempo) + this._htmlPrazos(dados.prazos);
+      const busca = document.getElementById('desemp-busca');
+      busca.value = this._desempBusca || '';
+      busca.oninput = () => { this._desempBusca = busca.value; this._filtrarDesempenho(); };
+      this._desempDados = dados;
+      corpo.innerHTML = '<div id="desemp-resumo-box"></div>' + this._htmlTempo(dados.tempo) + this._htmlPrazos(dados.prazos);
       this._ligarEventosDesempenho(corpo);
+      this._filtrarDesempenho();
     } catch (e) {
       const corpo = document.getElementById('desemp-corpo');
       if (corpo && pedido === this._desempPedido) corpo.innerHTML = `<div class="card desemp-vazio">${_txt(e.message)}</div>`;
@@ -351,6 +357,27 @@ Object.assign(GridFlowApp.prototype, {
     </div>`;
   },
 
+  _chaveBusca(l) { return _txt(`${l.empresa_nome} ${l.empresa_codigo}`.toLowerCase()); },
+  _filtrarDesempenho() {
+    const q = (this._desempBusca || '').trim().toLowerCase();
+    document.querySelectorAll('#desemp-corpo table.desemp-tabela').forEach(tab => {
+      let visiveis = 0;
+      tab.querySelectorAll('tbody tr[data-busca]').forEach(tr => {
+        const mostra = !q || tr.dataset.busca.includes(q);
+        tr.hidden = !mostra;
+        visiveis += mostra;
+        const det = tr.nextElementSibling;
+        if (det?.classList.contains('desemp-detalhe')) det.hidden = !mostra || tr.querySelector('.desemp-abrir')?.getAttribute('aria-expanded') !== 'true';
+      });
+      const aviso = tab.closest('.card').querySelector('.desemp-sem-busca');
+      if (aviso) aviso.hidden = !!visiveis;
+    });
+    // O resumo do topo considera só as empresas da busca
+    const d = this._desempDados, box = document.getElementById('desemp-resumo-box');
+    if (!d || !box) return;
+    const bate = l => !q || this._chaveBusca(l).includes(q);
+    box.innerHTML = this._htmlResumo({ tempo: d.tempo.filter(bate), prazos: { ...d.prazos, linhas: d.prazos.linhas.filter(bate) } });
+  },
   _htmlEmpresa(l) {
     return `<strong>${_txt(l.empresa_nome)}</strong>${l.empresa_codigo ? ` <span class="desemp-cod">${_txt(l.empresa_codigo)}</span>` : ''}`;
   },
@@ -369,8 +396,8 @@ Object.assign(GridFlowApp.prototype, {
             return `<span class="desemp-mes ${atual ? 'atual' : ''}" title="${m.atividades} ${m.atividades === 1 ? 'atividade marcada' : 'atividades marcadas'}">${_txt(m.periodo)}${m.atividades ? ` (${m.atividades})` : ''}</span>`;
           }).join('') : '<span class="desemp-cod">Nenhuma atividade marcada ainda</span>';
           return `
-          <tr>
-            <td>${this._htmlEmpresa(l)}<div class="desemp-cod">${_txt(l.colaborador)}</div></td>
+          <tr data-busca="${this._chaveBusca(l)}">
+            <td><button class="desemp-abrir" data-sessao="${l.id}" aria-expanded="false" title="Ver as atividades marcadas">${this._htmlEmpresa(l)}</button><div class="desemp-cod" style="padding-left:16px">${_txt(l.colaborador)}</div></td>
             <td><div class="desemp-meses">${meses}</div></td>
             <td class="desemp-quando">${this._fmtDataHora(l.iniciado_em)} →<br>${l.finalizado_em ? this._fmtDataHora(l.finalizado_em) : situacoes[l.situacao].toLowerCase()}</td>
             <td class="num"><strong>${this._fmtDuracao(l.segundos)}</strong>${l.ajustado ? '<div class="desemp-cod">corrigido</div>' : ''}</td>
@@ -380,10 +407,40 @@ Object.assign(GridFlowApp.prototype, {
               <button class="btn btn-secondary btn-sm" data-corrigir="${l.id}" data-segundos="${l.segundos}" data-aberto="${l.situacao === 'rodando' ? 1 : ''}">Corrigir</button>
               <button class="btn btn-secondary btn-sm" data-excluir="${l.id}">Excluir</button>
             </span></td>
-          </tr>`;
+          </tr>
+          <tr class="desemp-detalhe" hidden><td colspan="7"><div class="desemp-atvs"></div></td></tr>`;
         }).join('')}</tbody>
-      </table></div>`}
+      </table></div>
+      <div class="desemp-vazio desemp-sem-busca" hidden>Nenhuma empresa encontrada nesta busca.</div>`}
     </div>`;
+  },
+
+  // Atividades marcadas com a sessão aberta, por mês (o mês aberto no topo vem primeiro)
+  async _abrirAtividadesSessao(botao) {
+    const detalhe = botao.closest('tr').nextElementSibling, caixa = detalhe.querySelector('.desemp-atvs');
+    const abrir = detalhe.hidden;
+    detalhe.hidden = !abrir;
+    botao.setAttribute('aria-expanded', String(abrir));
+    if (!abrir || caixa.dataset.carregado) return;
+    caixa.innerHTML = '<div class="loading"></div>';
+    try {
+      const itens = await this.api(`/api/tempo/${botao.dataset.sessao}/atividades`);
+      caixa.dataset.carregado = '1';
+      if (!itens.length) { caixa.innerHTML = '<div class="desemp-cod">Nenhuma atividade marcada com esta sessão.</div>'; return; }
+      const porMes = {};
+      itens.forEach(h => (porMes[h.periodo] ||= []).push(h));
+      const chave = p => p.slice(3) + p.slice(0, 2);
+      const meses = Object.keys(porMes).sort((a, b) => (b === this.periodo) - (a === this.periodo) || chave(a).localeCompare(chave(b)));
+      caixa.innerHTML = meses.map(p => `
+        <div class="desemp-atv-mes">
+          <div class="desemp-atv-titulo">${_txt(p)} <span class="desemp-cod">· ${porMes[p].length} ${porMes[p].length === 1 ? 'marcação' : 'marcações'}</span></div>
+          ${porMes[p].map(h => `<div class="desemp-atv">
+            <span class="desemp-selo ${h.status === 'OK' ? 'bom' : 'ruim'}">${h.status === 'OK' ? 'OK' : 'N/A'}</span>
+            <span class="desemp-atv-nome"><strong>${_txt(h.atividade_nome || 'Atividade removida')}</strong>${h.atividade_grupo ? ` <span class="desemp-cod">${_txt(h.atividade_grupo)}</span>` : ''}${h.filial ? ` <span class="desemp-cod">· filial ${_txt(h.filial)}</span>` : ''}${h.observacao ? `<div class="desemp-atv-obs">"${_txt(h.observacao)}"</div>` : ''}</span>
+            <span class="desemp-cod">${_txt(h.data || '')} · ${_txt(h.usuario || '')}</span>
+          </div>`).join('')}
+        </div>`).join('');
+    } catch (e) { caixa.innerHTML = `<div class="desemp-cod">${_txt(e.message)}</div>`; }
   },
 
   _htmlPrazos({ configurado, linhas }) {
@@ -397,7 +454,7 @@ Object.assign(GridFlowApp.prototype, {
         <thead><tr><th>Empresa</th><th>Grupo</th><th class="num">Feitas</th><th class="num">Limite</th><th class="num">Concluído em</th><th>Situação</th></tr></thead>
         <tbody>${linhas.map(l => {
           const s = this._situacaoPrazo(l);
-          return `<tr>
+          return `<tr data-busca="${this._chaveBusca(l)}">
             <td>${this._htmlEmpresa(l)}</td><td>${_txt(l.grupo)}</td>
             <td class="num">${l.feitas}/${l.total}</td>
             <td class="num">${this._fmtDataIso(l.limite)}</td>
@@ -405,11 +462,13 @@ Object.assign(GridFlowApp.prototype, {
             <td><span class="desemp-selo ${s.classe}">${s.texto}</span></td>
           </tr>`;
         }).join('')}</tbody>
-      </table></div>`}
+      </table></div>
+      <div class="desemp-vazio desemp-sem-busca" hidden>Nenhuma empresa encontrada nesta busca.</div>`}
     </div>`;
   },
 
   _ligarEventosDesempenho(corpo) {
+    corpo.querySelectorAll('.desemp-abrir').forEach(b => b.addEventListener('click', () => this._abrirAtividadesSessao(b)));
     corpo.querySelectorAll('[data-corrigir]').forEach(b => b.addEventListener('click', async () => {
       if (await this._corrigirTempo(b.dataset.corrigir, Number(b.dataset.segundos), !!b.dataset.aberto)) this._carregarDesempenho();
     }));

@@ -1359,6 +1359,14 @@ body {
 .desemp-mes.atual { background: var(--brand-light); color: var(--brand); }
 .desemp-quando { font-size: 0.8rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .desemp-acoes { display: inline-flex; gap: 6px; }
+#desemp-busca { padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 7px; font: inherit; font-size: 0.85rem; min-width: 220px; }
+.desemp-detalhe > td { background: #f8fafc; }
+.desemp-atvs { display: flex; flex-direction: column; gap: 12px; padding: 4px 6px; }
+.desemp-atv-titulo { font-size: 0.8rem; font-weight: 700; color: var(--brand); margin-bottom: 4px; }
+.desemp-atv { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: start; padding: 5px 0; border-bottom: 1px solid #eef2f6; font-size: 0.84rem; }
+.desemp-atv:last-child { border-bottom: none; }
+.desemp-atv .desemp-selo { text-align: center; }
+.desemp-atv-obs { font-size: 0.8rem; font-style: italic; color: var(--text-secondary); margin-top: 2px; }
 .desemp-abrir { background: none; border: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .desemp-abrir::before { content: '▸'; display: inline-block; width: 16px; color: var(--text-secondary); }
 .desemp-abrir[aria-expanded="true"]::before { content: '▾'; }
