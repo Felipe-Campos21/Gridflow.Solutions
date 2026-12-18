@@ -1319,6 +1319,26 @@ body {
 .tempo-texto { flex: 1; min-width: 140px; font-size: 0.82rem; color: var(--text-secondary); }
 .tempo-alerta { margin-top: 10px; padding: 8px 12px; font-size: 0.8rem; color: #92400e; background: #fffbeb; border-radius: 8px; }
 .tempo-alerta .btn { margin-left: 8px; }
+.tempo-ponto.espera { background: #f59e0b; }
+.tempo-config { background: none; border: none; padding: 4px; color: var(--text-secondary); cursor: pointer; display: inline-flex; border-radius: 6px; }
+.tempo-config:hover { color: var(--text-primary); background: #f1f5f9; }
+
+/* Configurar cronômetro */
+#modal-expediente .modal-body { max-height: calc(100vh - 110px); overflow-y: auto; }
+.exp-modo { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.45; cursor: pointer; }
+.exp-modo strong { color: var(--text-primary); }
+.exp-modo input { margin-top: 3px; accent-color: var(--brand); }
+.exp-grade { margin: 14px 0 10px; }
+.exp-grade.exp-inativa { opacity: 0.45; }
+.exp-dia { display: grid; grid-template-columns: 120px 1fr 1fr; gap: 10px; align-items: center; padding: 5px 0; }
+.exp-cab { font-size: 0.74rem; font-weight: 600; color: var(--text-secondary); }
+.exp-nome { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; cursor: pointer; }
+.exp-nome input { accent-color: var(--brand); }
+.exp-trecho { display: flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); }
+.exp-trecho input { padding: 5px 6px; border: 1px solid #e2e8f0; border-radius: 6px; font: inherit; font-size: 0.84rem; min-width: 0; }
+.exp-trecho input:disabled { background: #f8fafc; color: #a0aec0; }
+.exp-aviso { font-size: 0.8rem; color: #92400e; background: #fffbeb; border-radius: 8px; padding: 8px 12px; }
+.exp-rodape { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* ── Desempenho ──────────────────────────────────────────────────────────── */
 #desemp-corpo { display: flex; flex-direction: column; gap: 16px; }

@@ -21,6 +21,7 @@ Object.assign(GridFlowApp.prototype, {
     return (Number(m[1] || 0) * 60 + Number(m[2] || 0)) * 60 || null;
   },
   _fmtDataIso(iso) { return iso.split('-').reverse().join('/'); },
+  _fmtDataHora(iso) { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); },
 
   // ── Relógio ───────────────────────────────────────────────────────────────
   _receberTempo(lista) {
@@ -55,7 +56,26 @@ Object.assign(GridFlowApp.prototype, {
   _tempoDaTela() {
     return (this._tempo || []).find(t => t.empresa_id === this.empresaSelecionada?.id && t.periodo === this.periodo);
   },
-  _tempoPassado(t) { return t.rodando ? Math.max(0, Math.round((Date.now() - this._tempoRecebido) / 1000)) : 0; },
+  // Segundos desde a última leitura do servidor. No modo automático só conta dentro do expediente,
+  // e para na hora em que o expediente acaba (muda_em); aí o relógio é recarregado do servidor.
+  _tempoPassado(t) {
+    if (!t.rodando || t.contando === false) return 0;
+    const passado = Math.max(0, Math.round((Date.now() - this._tempoRecebido) / 1000));
+    return t.muda_em == null ? passado : Math.min(passado, t.muda_em);
+  },
+  _horaMudanca(t) {
+    const d = new Date(this._tempoRecebido + t.muda_em * 1000), hoje = new Date();
+    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === hoje.toDateString()) return 'às ' + hora;
+    const amanha = new Date(hoje); amanha.setDate(hoje.getDate() + 1);
+    if (d.toDateString() === amanha.toDateString()) return 'amanhã às ' + hora;
+    return d.toLocaleDateString('pt-BR', { weekday: 'long' }) + ' às ' + hora;
+  },
+  _textoRodando(t) {
+    if (!t.auto) return 'Contando o tempo';
+    if (t.contando) return `Contando o tempo (expediente até ${this._horaMudanca(t).replace(/^às /, '')})`;
+    return 'Pausado automaticamente: fora do expediente.' + (t.muda_em != null ? ` Volta a contar ${this._horaMudanca(t)}.` : '');
+  },
 
   // Campos comuns a toda marcação: hora local de quem marcou e, se for o caso, o relógio ligado.
   // empresaId é a empresa aberta na tela (a matriz, quando a marcação é de uma filial).
@@ -92,15 +112,18 @@ Object.assign(GridFlowApp.prototype, {
       const btn = (acao, classe, texto) => `<button class="btn ${classe} btn-sm" data-tempo="${acao}" ${this._tempoOcupado ? 'disabled' : ''}>${texto}</button>`;
       bar.innerHTML = `
         <div class="tempo-linha">
-          <span class="tempo-ponto ${t?.rodando ? 'ligado' : ''}"></span>
+          <span class="tempo-ponto ${t?.rodando ? (t.contando === false ? 'espera' : 'ligado') : ''}"></span>
           <span class="tempo-relogio" data-relogio="tela"></span>
-          <span class="tempo-texto">${t?.rodando ? 'Contando o tempo' : t ? 'Pausado'
+          <span class="tempo-texto">${t?.rodando ? this._textoRodando(t) : t ? 'Pausado'
             : aviso ? _txt(aviso)
             : ligado ? `Relógio ligado em ${_txt(ligado.empresa?.nome)} (${ligado.periodo}). Iniciar aqui pausa lá.`
             : 'Inicie para registrar o tempo desta empresa'}</span>
           ${!t ? btn('iniciar', 'btn-primary', 'Iniciar')
             : (t.rodando ? btn('pausar', 'btn-secondary', 'Pausar') : btn('iniciar', 'btn-primary', 'Continuar')) +
               btn('finalizar', 'btn-success', 'Finalizar')}
+          <button class="tempo-config" data-tempo="config" title="Configurar cronômetro (expediente automático ou manual)" aria-label="Configurar cronômetro">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
         </div>
         <div class="tempo-alerta" style="display:none">Ligado há mais de 3 horas sem pausa. Se esqueceu o relógio ligado, corrija o tempo.
           ${btn('corrigir', 'btn-secondary', 'Corrigir')}</div>`;
@@ -111,6 +134,12 @@ Object.assign(GridFlowApp.prototype, {
 
   _atualizarRelogios() {
     const ligado = this._tempoLigado();
+    // Modo automático: chegou a hora de começar ou parar, então pega o estado novo do servidor (no máximo a cada 30s)
+    if (ligado?.muda_em != null && Date.now() - this._tempoRecebido >= ligado.muda_em * 1000
+        && Date.now() - (this._tempoRecarga || 0) > 30000) {
+      this._tempoRecarga = Date.now();
+      this.carregarTempo();
+    }
     if (ligado) {
       document.getElementById('tempo-chip').textContent =
         `${this._fmtRelogio(ligado.segundos + this._tempoPassado(ligado))} · ${ligado.empresa?.nome || ''}`;
@@ -120,11 +149,12 @@ Object.assign(GridFlowApp.prototype, {
     const t = this._tempoDaTela();
     rel.textContent = this._fmtRelogio(t ? t.segundos + this._tempoPassado(t) : 0);
     document.querySelector('#tempo-bar .tempo-alerta').style.display =
-      t?.rodando && t.trecho + this._tempoPassado(t) > TEMPO_ALERTA ? '' : 'none';
+      t?.rodando && !t.auto && t.trecho + this._tempoPassado(t) > TEMPO_ALERTA ? '' : 'none';
   },
 
   async _clicarTempo(acao) {
     const t = this._tempoDaTela(), empresa = this.empresaSelecionada, periodo = this.periodo;
+    if (acao === 'config') return this._abrirConfigTempo();
     this._tempoAviso = null;
     if (acao === 'iniciar') {
       await this._acaoTempo('/api/tempo/iniciar', {
@@ -157,11 +187,111 @@ Object.assign(GridFlowApp.prototype, {
     return true;
   },
 
+  // ── Configurar cronômetro (expediente) ────────────────────────────────────
+  async _abrirConfigTempo() {
+    let dados;
+    try { dados = await this.api('/api/tempo/expediente'); }
+    catch (e) { return alert(e.message); }
+    const padrao = [['08:00', '12:00'], ['13:00', '18:00']];
+    const exp = dados.expediente || { modo: 'manual', dias: { 1: padrao, 2: padrao, 3: padrao, 4: padrao, 5: padrao } };
+    const pode = dados.pode_editar, dis = pode ? '' : 'disabled';
+    const nomes = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+    const hora = (v, campo, rot) => `<input type="time" data-campo="${campo}" value="${v || ''}" aria-label="${rot}" ${dis}>`;
+    const linha = d => {
+      const [a = [], b = []] = exp.dias?.[d] || [];
+      return `<div class="exp-dia" data-dia="${d}">
+        <label class="exp-nome"><input type="checkbox" data-campo="ativo" ${(exp.dias?.[d] || []).length ? 'checked' : ''} ${dis}>${nomes[d]}</label>
+        <span class="exp-trecho">${hora(a[0], 'i1', nomes[d] + ', entrada')}<span>às</span>${hora(a[1], 'f1', nomes[d] + ', saída para o intervalo')}</span>
+        <span class="exp-trecho">${hora(b[0], 'i2', nomes[d] + ', volta do intervalo')}<span>às</span>${hora(b[1], 'f2', nomes[d] + ', saída')}</span>
+      </div>`;
+    };
+    let modal = document.getElementById('modal-expediente');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'modal-expediente';
+      modal.className = 'modal';
+      document.body.appendChild(modal);
+      modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('show'); });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') modal.classList.remove('show'); });
+    }
+    modal.innerHTML = `<div class="modal-content" style="width:620px">
+      <div class="modal-header"><h2>Configurar cronômetro</h2><button class="modal-close" data-fechar aria-label="Fechar">×</button></div>
+      <div class="modal-body">
+        <label class="exp-modo"><input type="radio" name="exp-modo" value="manual" ${exp.modo !== 'automatico' ? 'checked' : ''} ${dis}>
+          <span><strong>Manual</strong><br>O relógio conta até alguém clicar em Pausar ou Finalizar.</span></label>
+        <label class="exp-modo"><input type="radio" name="exp-modo" value="automatico" ${exp.modo === 'automatico' ? 'checked' : ''} ${dis}>
+          <span><strong>Automático pelo expediente</strong><br>Com o relógio ligado, só conta nos horários abaixo. Fora deles pausa sozinho
+          e volta a contar no próximo horário, mesmo com o navegador fechado. Pausar e Finalizar continuam funcionando.</span></label>
+        <div class="exp-grade">
+          <div class="exp-dia exp-cab"><span>Dia</span><span>Manhã (ou trecho único)</span><span>Tarde (opcional)</span></div>
+          ${[1, 2, 3, 4, 5, 6, 0].map(linha).join('')}
+        </div>
+        ${pode ? `<button class="btn btn-secondary btn-sm" data-copiar>Copiar horário de segunda para terça a sexta</button>`
+          : '<div class="exp-aviso">Só administradores podem alterar esta configuração. Ela vale para todo o escritório.</div>'}
+        <div class="exp-rodape">
+          <button class="btn btn-secondary" data-fechar>${pode ? 'Cancelar' : 'Fechar'}</button>
+          ${pode ? '<button class="btn btn-primary" data-salvar>Salvar</button>' : ''}
+        </div>
+      </div>
+    </div>`;
+    modal.classList.add('show');
+    modal.querySelectorAll('[data-fechar]').forEach(b => b.addEventListener('click', () => modal.classList.remove('show')));
+    const grade = modal.querySelector('.exp-grade');
+    const atualizar = () => {
+      const auto = modal.querySelector('input[name="exp-modo"]:checked').value === 'automatico';
+      grade.classList.toggle('exp-inativa', !auto);
+      grade.querySelectorAll('.exp-dia[data-dia]').forEach(l => {
+        const ativo = l.querySelector('[data-campo="ativo"]').checked;
+        l.querySelectorAll('input[type="time"]').forEach(i => { i.disabled = !pode || !ativo; });
+      });
+    };
+    modal.querySelectorAll('input[name="exp-modo"], [data-campo="ativo"]').forEach(i => i.addEventListener('change', atualizar));
+    atualizar();
+    modal.querySelector('[data-copiar]')?.addEventListener('click', () => {
+      const seg = grade.querySelector('[data-dia="1"]');
+      [2, 3, 4, 5].forEach(d => {
+        const l = grade.querySelector(`[data-dia="${d}"]`);
+        l.querySelectorAll('input').forEach(i => {
+          const origem = seg.querySelector(`[data-campo="${i.dataset.campo}"]`);
+          if (i.type === 'checkbox') i.checked = origem.checked; else i.value = origem.value;
+        });
+      });
+      atualizar();
+    });
+    modal.querySelector('[data-salvar]')?.addEventListener('click', async e => {
+      const modo = modal.querySelector('input[name="exp-modo"]:checked').value, dias = {};
+      for (const l of grade.querySelectorAll('.exp-dia[data-dia]')) {
+        const d = l.dataset.dia, v = c => l.querySelector(`[data-campo="${c}"]`).value;
+        dias[d] = [];
+        if (!l.querySelector('[data-campo="ativo"]').checked) continue;
+        for (const [i, f] of [['i1', 'f1'], ['i2', 'f2']]) {
+          if (!v(i) && !v(f)) continue;
+          if (!v(i) || !v(f) || v(i) >= v(f)) return alert(`${nomes[d]}: preencha início e fim, com o início antes do fim.`);
+          dias[d].push([v(i), v(f)]);
+        }
+        if (dias[d].length === 2 && dias[d][1][0] < dias[d][0][1]) return alert(`${nomes[d]}: a tarde precisa começar depois que a manhã termina.`);
+        if (!dias[d].length) return alert(`${nomes[d]}: preencha os horários ou desmarque o dia.`);
+      }
+      if (modo === 'automatico' && !Object.values(dias).some(x => x.length)) return alert('Marque pelo menos um dia de expediente.');
+      e.target.disabled = true;
+      try {
+        await this.api('/api/tempo/expediente', { method: 'PUT', body: JSON.stringify({
+          expediente: { modo, fuso: Intl.DateTimeFormat().resolvedOptions().timeZone, dias }
+        }) });
+        modal.classList.remove('show');
+        await this.carregarTempo();
+      } catch (err) { alert(err.message); e.target.disabled = false; }
+    });
+  },
+
   // ── Relatório > Desempenho ────────────────────────────────────────────────
   _htmlFiltrosDesempenho() {
     return `<div class="desemp-topo">
       <div class="status-subtitle">Período: <strong style="color:var(--brand)">${_txt(this.periodo)}</strong>. Para ver outro mês, troque no topo da tela.</div>
-      <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="desemp-colab" aria-label="Colaborador" style="display:none"></select>
+        <button class="btn btn-secondary btn-sm" id="desemp-config-tempo">Configurar cronômetro</button>
+      </div>
     </div>`;
   },
 
@@ -182,6 +312,7 @@ Object.assign(GridFlowApp.prototype, {
           cols.filter(c => c.ativo).map(c => `<option value="${c.id}" ${String(c.id) === col ? 'selected' : ''}>${_txt(c.nome)}</option>`).join('');
         sel.onchange = () => { this._desempColab = sel.value; this._carregarDesempenho(); };
       }
+      document.getElementById('desemp-config-tempo').onclick = () => this._abrirConfigTempo();
       corpo.innerHTML = this._htmlResumo(dados) + this._htmlTempo(dados.tempo) + this._htmlPrazos(dados.prazos);
       this._ligarEventosDesempenho(corpo);
     } catch (e) {
@@ -245,7 +376,7 @@ Object.assign(GridFlowApp.prototype, {
           </tr>
           <tr class="desemp-detalhe" hidden><td colspan="5">
             ${l.sessoes.map(s => `<div class="desemp-sessao">
-              <span>${new Date(s.iniciado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span>
+              <span>${this._fmtDataHora(s.iniciado_em)} → ${s.finalizado_em ? this._fmtDataHora(s.finalizado_em) : 'em andamento'}</span>
               <span>${_txt(s.colaborador)}</span>
               <span><strong>${this._fmtDuracao(s.segundos)}</strong> · ${situacoes[s.situacao]}${s.ajustado ? ' · corrigido' : ''}</span>
               <span class="desemp-acoes">

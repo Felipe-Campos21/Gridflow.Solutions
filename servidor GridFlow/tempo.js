@@ -5,8 +5,84 @@ const MAX_SEGUNDOS = 744 * 3600; // um mês inteiro
 const chavePeriodo = p => p.slice(3) + p.slice(0, 2); // '05/2026' -> '202605'
 const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 
-function segundosAtuais(s, agora = Date.now()) {
-    return s.segundos + (s.rodando_desde ? Math.max(0, Math.round((agora - Date.parse(s.rodando_desde)) / 1000)) : 0);
+// ── Expediente (modo automático) ──────────────────────────────────────────
+// Config da conta (conta_config, chave 'expediente'):
+//   { modo: 'manual' | 'automatico', fuso: 'America/Cuiaba', dias: { '0'..'6': [['07:30','11:30'], ...] } }
+// '0' = domingo. No modo automático o relógio ligado só soma o tempo dentro desses horários:
+// fora deles fica parado sozinho e volta a contar no próximo horário, mesmo com o navegador fechado.
+const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DIA_MS = 86400000;
+
+function normalizarExpediente(v) {
+    if (!v || typeof v !== 'object') return null;
+    const modo = v.modo === 'automatico' ? 'automatico' : 'manual';
+    const fuso = typeof v.fuso === 'string' && v.fuso ? v.fuso : 'America/Sao_Paulo';
+    try { new Intl.DateTimeFormat('pt-BR', { timeZone: fuso }); } catch { return null; }
+    const dias = {};
+    for (let d = 0; d < 7; d++) {
+        const lista = v.dias && Array.isArray(v.dias[d]) ? v.dias[d] : [];
+        if (lista.length > 4) return null;
+        const trechos = [];
+        for (const t of lista) {
+            if (!Array.isArray(t) || !HORA.test(t[0]) || !HORA.test(t[1]) || t[0] >= t[1]) return null;
+            trechos.push([t[0], t[1]]);
+        }
+        trechos.sort((a, b) => a[0].localeCompare(b[0]));
+        for (let i = 1; i < trechos.length; i++) if (trechos[i][0] < trechos[i - 1][1]) return null;
+        dias[d] = trechos;
+    }
+    if (modo === 'automatico' && !Object.values(dias).some(l => l.length)) return null;
+    return { modo, fuso, dias };
+}
+
+const formatos = new Map();
+// Quanto o relógio do fuso está à frente do UTC, em ms, no instante ms
+function deslocamento(fuso, ms) {
+    if (!formatos.has(fuso)) formatos.set(fuso, new Intl.DateTimeFormat('en-US', {
+        timeZone: fuso, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }));
+    const p = {};
+    for (const x of formatos.get(fuso).formatToParts(new Date(ms))) p[x.type] = x.value;
+    return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000;
+}
+// Hora local 'HH:MM' de um dia no fuso -> instante UTC em ms
+function localParaUtc(fuso, ano, mes, dia, hhmm) {
+    const local = Date.UTC(ano, mes, dia, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3)));
+    return local - deslocamento(fuso, local - deslocamento(fuso, local));
+}
+// Trechos do expediente [início, fim] (ms) que encostam no intervalo (de, ate)
+function trechosExpediente(exp, de, ate) {
+    const hoje = new Date(de + deslocamento(exp.fuso, de)); // campos UTC = data local
+    const trechos = [];
+    for (let i = -1; i < 800; i++) {
+        const dia = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate() + i));
+        const [a, m, d] = [dia.getUTCFullYear(), dia.getUTCMonth(), dia.getUTCDate()];
+        if (localParaUtc(exp.fuso, a, m, d, '00:00') >= ate) break;
+        for (const [ini, fim] of exp.dias[dia.getUTCDay()] || []) {
+            const t = [localParaUtc(exp.fuso, a, m, d, ini), localParaUtc(exp.fuso, a, m, d, fim)];
+            if (t[1] > de && t[0] < ate) trechos.push(t);
+        }
+    }
+    return trechos;
+}
+const automatico = exp => !!exp && exp.modo === 'automatico';
+
+function segundosAtuais(s, agora = Date.now(), exp = null) {
+    if (!s.rodando_desde) return s.segundos;
+    const de = Date.parse(s.rodando_desde);
+    if (!(agora > de)) return s.segundos;
+    const ms = automatico(exp)
+        ? trechosExpediente(exp, de, agora).reduce((t, [a, b]) => t + Math.min(b, agora) - Math.max(a, de), 0)
+        : agora - de;
+    return s.segundos + Math.round(ms / 1000);
+}
+
+// Agora está dentro do expediente? E quando isso muda (ms)? Só para o modo automático.
+function momentoExpediente(exp, agora = Date.now()) {
+    const proximos = trechosExpediente(exp, agora, agora + 8 * DIA_MS);
+    const atual = proximos.find(([a]) => a <= agora);
+    if (atual) return { contando: true, muda_em: atual[1] };
+    return { contando: false, muda_em: proximos.length ? Math.min(...proximos.map(t => t[0])) : null };
 }
 
 // Dia limite do período. mesesDepois: 0 = no próprio mês, 1 = mês seguinte...
@@ -18,7 +94,7 @@ function dataLimite(periodo, dia, mesesDepois) {
 }
 
 // Soma o tempo por empresa no período e compara com a média dos meses anteriores dela
-function resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora }) {
+function resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora, expediente = null }) {
     const nomeCol = new Map(colaboradores.map(c => [c.id, c.nome]));
     const porEmpresa = new Map();
     for (const s of sessoes) {
@@ -38,15 +114,15 @@ function resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, ag
         const anteriores = Object.values(e.anteriores);
         linhas.push({
             empresa_id: id, empresa_nome: emp.nome || '—', empresa_codigo: emp.codigo_interno || '',
-            segundos: e.atuais.reduce((t, s) => t + segundosAtuais(s, agora), 0),
+            segundos: e.atuais.reduce((t, s) => t + segundosAtuais(s, agora, expediente), 0),
             aberta: e.atuais.some(s => !s.finalizado_em),
             atividades: new Set(e.atuais.flatMap(s => [...(atvPorSessao[s.id] || [])])).size,
             media: anteriores.length ? Math.round(anteriores.reduce((a, b) => a + b, 0) / anteriores.length) : null,
             meses_media: anteriores.length,
             sessoes: e.atuais.map(s => ({
-                id: s.id, colaborador: nomeCol.get(s.colaborador_id) || '—', segundos: segundosAtuais(s, agora),
+                id: s.id, colaborador: nomeCol.get(s.colaborador_id) || '—', segundos: segundosAtuais(s, agora, expediente),
                 situacao: s.finalizado_em ? 'finalizada' : s.rodando_desde ? 'rodando' : 'pausada',
-                iniciado_em: s.iniciado_em, ajustado: s.ajustado
+                iniciado_em: s.iniciado_em, finalizado_em: s.finalizado_em || null, ajustado: s.ajustado
             })).sort((a, b) => a.iniciado_em.localeCompare(b.iniciado_em))
         });
     }
@@ -109,32 +185,50 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
     }
     const atualizar = (filtro, body) => consultar('tempo_sessoes?' + filtro, { method: 'PATCH', body, prefer: 'return=representation' });
 
+    // Expediente da conta; null = modo manual (o relógio conta até alguém pausar)
+    async function lerExpediente(contaId) {
+        const r = await consultar('conta_config?conta_id=eq.' + (contaId || 0) + '&chave=eq.expediente&select=valor');
+        return r.length ? normalizarExpediente(r[0].valor) : null;
+    }
+
     // Soma o trecho em andamento. O filtro por rodando_desde evita contar duas vezes com duas abas abertas.
-    async function parar(s, extra = {}) {
+    async function parar(s, exp, extra = {}) {
         const filtro = 'id=eq.' + s.id + (s.rodando_desde ? '&rodando_desde=eq.' + encodeURIComponent(s.rodando_desde) : '&rodando_desde=is.null');
-        return atualizar(filtro + '&finalizado_em=is.null', { segundos: segundosAtuais(s), rodando_desde: null, ...extra });
+        return atualizar(filtro + '&finalizado_em=is.null', { segundos: segundosAtuais(s, Date.now(), exp), rodando_desde: null, ...extra });
     }
 
     async function abertas(contaId, colId) {
         const lista = await consultar('tempo_sessoes?conta_id=eq.' + contaId + '&colaborador_id=eq.' + colId + '&finalizado_em=is.null&order=id.asc');
         if (!lista.length) return [];
-        const emps = await consultar('empresas?id=in.(' + [...new Set(lista.map(s => s.empresa_id))].join(',') + ')&select=*');
-        return lista.map(s => ({
-            id: s.id, empresa_id: s.empresa_id, periodo: s.periodo, rodando: !!s.rodando_desde, segundos: segundosAtuais(s),
-            trecho: s.rodando_desde ? segundosAtuais(s) - s.segundos : 0,
-            empresa: emps.find(e => e.id === s.empresa_id) || null
-        }));
+        const [emps, exp] = await Promise.all([
+            consultar('empresas?id=in.(' + [...new Set(lista.map(s => s.empresa_id))].join(',') + ')&select=*'),
+            lerExpediente(contaId)
+        ]);
+        const agora = Date.now(), auto = automatico(exp);
+        const momento = auto ? momentoExpediente(exp, agora) : { contando: true, muda_em: null };
+        return lista.map(s => {
+            const segundos = segundosAtuais(s, agora, exp), rodando = !!s.rodando_desde;
+            return {
+                id: s.id, empresa_id: s.empresa_id, periodo: s.periodo, rodando, segundos,
+                trecho: rodando ? segundos - s.segundos : 0,
+                // Modo automático: contando = dentro do expediente agora; muda_em = segundos até começar ou parar
+                auto: rodando && auto, contando: rodando && momento.contando,
+                muda_em: rodando && momento.muda_em ? Math.max(0, Math.ceil((momento.muda_em - agora) / 1000)) : null,
+                empresa: emps.find(e => e.id === s.empresa_id) || null
+            };
+        });
     }
 
     async function relatorioTempo(contaId, colId, periodo) {
         const cid = 'conta_id=eq.' + contaId;
-        const [sessoes, empresas, colaboradores, marcacoes] = await Promise.all([
+        const [sessoes, empresas, colaboradores, marcacoes, expediente] = await Promise.all([
             consultarTudo('tempo_sessoes?' + cid + (colId ? '&colaborador_id=eq.' + colId : '') + '&order=id.asc'),
             consultarTudo('empresas?' + cid + '&select=id,nome,codigo_interno&order=id.asc'),
             consultarTudo('colaboradores?' + cid + '&select=id,nome&order=id.asc'),
-            consultarTudo('historico?' + cid + '&periodo=eq.' + encodeURIComponent(periodo) + '&tempo_sessao_id=not.is.null&select=tempo_sessao_id,atividade_id&order=id.asc')
+            consultarTudo('historico?' + cid + '&periodo=eq.' + encodeURIComponent(periodo) + '&tempo_sessao_id=not.is.null&select=tempo_sessao_id,atividade_id&order=id.asc'),
+            lerExpediente(contaId)
         ]);
-        return resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora: Date.now() });
+        return resumirTempo({ sessoes, marcacoes, empresas, colaboradores, periodo, agora: Date.now(), expediente });
     }
 
     async function relatorioPrazos(contaId, colId, periodo, hoje) {
@@ -170,12 +264,38 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
 
         if (pathname === '/api/tempo' && method === 'GET') return sendJson(res, 200, await abertas(contaId, colId));
 
+        // Configuração do cronômetro: todos veem, só o administrador altera
+        if (pathname === '/api/tempo/expediente' && method === 'GET') {
+            return sendJson(res, 200, { expediente: await lerExpediente(contaId), pode_editar: !!sessao.admin_conta });
+        }
+        if (pathname === '/api/tempo/expediente' && method === 'PUT') {
+            if (!sessao.admin_conta) return sendJson(res, 403, { erro: 'Apenas administradores podem configurar o cronômetro' });
+            const exp = normalizarExpediente(body.expediente);
+            if (!exp) return sendJson(res, 400, { erro: 'Horários inválidos. Confira se cada início vem antes do fim e se os horários não se sobrepõem.' });
+            // Fecha o que já foi contado com a regra antiga, para a nova valer só daqui pra frente
+            const antiga = await lerExpediente(contaId);
+            const ligadas = await consultar('tempo_sessoes?conta_id=eq.' + contaId + '&rodando_desde=not.is.null&finalizado_em=is.null');
+            const agora = new Date().toISOString();
+            for (const s of ligadas) {
+                await atualizar('id=eq.' + s.id + '&rodando_desde=eq.' + encodeURIComponent(s.rodando_desde),
+                    { segundos: segundosAtuais(s, Date.parse(agora), antiga), rodando_desde: agora });
+            }
+            await consultar('conta_config?on_conflict=conta_id,chave', {
+                method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
+                body: { conta_id: contaId || 0, chave: 'expediente', valor: exp, atualizado_em: agora }
+            });
+            return sendJson(res, 200, { expediente: exp, pode_editar: true });
+        }
+
         if (pathname === '/api/tempo/iniciar' && method === 'POST') {
             const empresaId = Number(body.empresa_id);
             if (!empresaId || !PERIODO_VALIDO.test(body.periodo)) return sendJson(res, 400, { erro: 'Empresa ou período inválido' });
-            const doCol = await consultar('tempo_sessoes?conta_id=eq.' + contaId + '&colaborador_id=eq.' + colId + '&finalizado_em=is.null');
+            const [doCol, exp] = await Promise.all([
+                consultar('tempo_sessoes?conta_id=eq.' + contaId + '&colaborador_id=eq.' + colId + '&finalizado_em=is.null'),
+                lerExpediente(contaId)
+            ]);
             const atual = doCol.find(s => s.empresa_id === empresaId && s.periodo === body.periodo);
-            for (const s of doCol) if (s.rodando_desde && s !== atual) await parar(s);
+            for (const s of doCol) if (s.rodando_desde && s !== atual) await parar(s, exp);
             const agora = new Date().toISOString();
             if (!atual) {
                 await consultar('tempo_sessoes', {
@@ -193,7 +313,7 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
             const s = (await consultar('tempo_sessoes?id=eq.' + m[1] + '&conta_id=eq.' + contaId))[0];
             if (!s || (!sessao.admin_conta && s.colaborador_id !== sessao.id)) return sendJson(res, 404, { erro: 'Registro de tempo não encontrado' });
             if (m[2] && method === 'POST') {
-                if (!s.finalizado_em) await parar(s, m[2] === 'finalizar' ? { finalizado_em: new Date().toISOString() } : {});
+                if (!s.finalizado_em) await parar(s, await lerExpediente(contaId), m[2] === 'finalizar' ? { finalizado_em: new Date().toISOString() } : {});
             } else if (!m[2] && method === 'PUT') {
                 const segundos = Math.round(Number(body.segundos));
                 if (!(segundos > 0 && segundos <= MAX_SEGUNDOS)) return sendJson(res, 400, { erro: 'Tempo inválido' });
@@ -228,4 +348,4 @@ function criarRotasTempo({ sbFetch, readBody, sendJson }) {
     };
 }
 
-module.exports = { criarRotasTempo, resumirTempo, calcularPrazos, dataLimite, segundosAtuais };
+module.exports = { criarRotasTempo, resumirTempo, calcularPrazos, dataLimite, segundosAtuais, normalizarExpediente, momentoExpediente };
