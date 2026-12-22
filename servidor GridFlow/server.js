@@ -71,6 +71,19 @@ function sbFetch(endpoint, options = {}) {
     return supabaseRequest('/rest/v1/', endpoint, options);
 }
 
+// Lê todas as linhas de uma consulta, de 1000 em 1000: o Supabase corta cada resposta em 1000
+// linhas, e o histórico de um ano já passa disso
+async function sbFetchTodos(endpoint, ordem = 'id.asc') {
+    const todos = [];
+    for (let offset = 0; ; offset += 1000) {
+        const r = await sbFetch(endpoint + '&order=' + ordem + '&limit=1000&offset=' + offset);
+        if (r.status >= 400) return r;
+        const lote = Array.isArray(r.body) ? r.body : [];
+        todos.push(...lote);
+        if (lote.length < 1000) return { status: r.status, body: todos };
+    }
+}
+
 // Chama a API de autenticação do Supabase (GoTrue) — usada só para a
 // recuperação de senha (criar conta-sombra + disparar email de reset).
 function sbAuthFetch(endpoint, options = {}) {
@@ -1179,11 +1192,11 @@ const server = http.createServer(async (req, res) => {
                                                q = 'historico?select=*,atividades(nome)&empresa_id=eq.' + empresa_id;
                                                if (periodo) q += '&periodo=eq.' + encodeURIComponent(periodo);
                                                else if (ano) q += '&periodo=like.' + encodeURIComponent('%/' + ano);
-                                               q += '&order=data.desc&limit=1000';
                                          } else {
                                                q = contaId ? 'historico?conta_id=eq.' + contaId + '&order=data.desc&limit=100' : 'historico?order=data.desc&limit=100';
                                          }
-                                         const r = await sbFetch(q);
+                                         // O ano de uma empresa passa de 1000 marcações com os 5 setores: lê tudo, em lotes
+                                         const r = empresa_id ? await sbFetchTodos(q, 'data.desc,id.desc') : await sbFetch(q);
                                          const itens = Array.isArray(r.body) ? r.body.map(({ atividades, ...h }) =>
                                                atividades === undefined ? h : { ...h, atividade_nome: atividades?.nome || null }) : [];
                                          return sendJson(res, 200, itens);
@@ -1308,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
                                                sbFetch('empresas?ativo=eq.1' + cidQ + '&select=id,nome,codigo_interno,setores&order=nome.asc'),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=id,nome,grupo'),
                                                sbFetch('empresa_atividades?select=*'),
-                                               sbFetch('historico?periodo=like.*%2F' + ano + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=empresa_id,periodo,atividade_id,status'),
+                                               sbFetchTodos('historico?periodo=like.*%2F' + ano + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=empresa_id,periodo,atividade_id,status'),
                                                setoresConta.gruposDaConta(contaId)
                                          ]);
                                          const emps = empR.body || [], ativs = ativsR.body || [], hist = histR.body || [];
@@ -1456,17 +1469,34 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/status/geral' && method === 'GET') {
                                          const periodo = parsed.query.periodo || '';
                                          const cidQ = contaId ? '&conta_id=eq.' + contaId : '';
-                                         const [colsR, empR, ativsR, easR, histR, cesR, grupos] = await Promise.all([
+                                         const ano = (periodo.split('/')[1] || String(new Date().getFullYear())).replace(/\D/g, '');
+                                         const [colsR, empR, ativsR, easR, histR, cesR, grupos, histAnoR, fixR] = await Promise.all([
                                                sbFetch('colaboradores?ativo=eq.1' + cidQ + '&select=id,nome,funcao,foto,admin_conta,setor,setores,encarregado'),
                                                sbFetch('empresas?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('empresa_atividades?select=*'),
-                                               sbFetch('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
+                                               sbFetchTodos('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
                                                sbFetch('colaborador_empresas?select=*'),
-                                               setoresConta.gruposDaConta(contaId)
+                                               setoresConta.gruposDaConta(contaId),
+                                               // Quem marcou o quê no ano e a lista "Empresas Buscadas" de cada um
+                                               sbFetchTodos('historico?periodo=like.*%2F' + ano + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=empresa_id,usuario'),
+                                               sbFetch('conta_config?conta_id=eq.' + (contaId || 0) + '&chave=like.fixadas_*&select=chave,valor')
                                          ]);
                                          const cols = colsR.body || [], emps = empR.body || [], ativs = ativsR.body || [];
                                          const hist = histR.body || [], ces = cesR.body || [];
+                                         const histAno = Array.isArray(histAnoR.body) ? histAnoR.body : [];
+                                         const fixadasDe = {};
+                                         (Array.isArray(fixR.body) ? fixR.body : []).forEach(r => { fixadasDe[r.chave.slice(8)] = Array.isArray(r.valor) ? r.valor : []; });
+                                         // Carteira (rotina) = empresas vinculadas à pessoa; só elas contam no % dela.
+                                         // Eventuais = as da lista "Empresas Buscadas" e as que ela marcou no ano sem serem da carteira.
+                                         const carteiraDe = col => new Set(ces.filter(ce => ce.colaborador_id === col.id).map(ce => ce.empresa_id));
+                                         const eventuaisDe = (col, carteira) => {
+                                               const nome = String(col.nome || '').trim().toLowerCase();
+                                               return new Set([
+                                                     ...(fixadasDe[String(col.id)] || []),
+                                                     ...histAno.filter(h => String(h.usuario || '').trim().toLowerCase() === nome).map(h => h.empresa_id)
+                                               ].filter(id => !carteira.has(id)));
+                                         };
                                          const eaPorEmp = agruparHabilitacoes(easR.body || []);
                                          const visao = visaoDe(sessao);
                                          const calcEmpresas = (empresas, v) => empresas.map(emp =>
@@ -1479,15 +1509,16 @@ const server = http.createServer(async (req, res) => {
                                                return !visao || !t || [...t].some(st => visao.has(st));
                                          });
                                          const porColaborador = visiveis.map(col => {
-                                               const empIds = ces.filter(ce => ce.colaborador_id === col.id).map(ce => ce.empresa_id);
-                                               const colEmps = emps.filter(e => empIds.includes(e.id));
+                                               const empIds = carteiraDe(col), evIds = eventuaisDe(col, empIds);
+                                               const colEmps = emps.filter(e => empIds.has(e.id));
                                                // O % de cada pessoa conta só os setores dela (e, para o encarregado, só os que ele vê)
                                                const empDetalhe = calcEmpresas(colEmps, intersecao(visao, trabalhoDe(col))).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
                                                const totalAtv = empDetalhe.reduce((s, e) => s + e.total, 0);
                                                const concluidasT = empDetalhe.reduce((s, e) => s + e.concluidas, 0);
                                                const pct = totalAtv > 0 ? Math.round((concluidasT / totalAtv) * 100) : 0;
-                                               return { colaborador: { id: col.id, nome: col.nome, funcao: col.funcao || '', admin: !!col.admin_conta, encarregado: !!col.encarregado, setores: setoresDe(col), foto: col.foto || null }, empresas: empDetalhe, total_empresas: colEmps.length, total_atividades: totalAtv, concluidas: concluidasT, pct };
-                                         }).filter(r => r.total_empresas > 0).sort((a, b) => b.pct - a.pct);
+                                               const eventuais = calcEmpresas(emps.filter(e => evIds.has(e.id)), intersecao(visao, trabalhoDe(col))).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
+                                               return { colaborador: { id: col.id, nome: col.nome, funcao: col.funcao || '', admin: !!col.admin_conta, encarregado: !!col.encarregado, setores: setoresDe(col), foto: col.foto || null }, empresas: empDetalhe, eventuais, total_empresas: colEmps.length, total_atividades: totalAtv, concluidas: concluidasT, pct };
+                                         }).filter(r => r.total_empresas > 0 || r.eventuais.length > 0).sort((a, b) => (b.total_empresas > 0) - (a.total_empresas > 0) || b.pct - a.pct);
                                          const geralEmpresas = calcEmpresas(emps, visao).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
                                          return sendJson(res, 200, { colaboradores: porColaborador, geral: geralEmpresas });
                                    }
@@ -1508,7 +1539,7 @@ const server = http.createServer(async (req, res) => {
                                                sbFetch(empQ),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('empresa_atividades?select=*'),
-                                               sbFetch('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
+                                               sbFetchTodos('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
                                                setoresConta.gruposDaConta(contaId)
                                          ]);
                                          const emps = empR.body || [], ativs = ativsR.body || [], hist = histR.body || [];

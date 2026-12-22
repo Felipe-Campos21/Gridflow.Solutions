@@ -4091,21 +4091,10 @@ class GridFlowApp {
 
     content.innerHTML = `<div class="status-collab-grid">
       ${filtered.map(col => {
-        // Para o usuário atual, incluir fixadas no cálculo de progresso
-        let pct = col.pct, concluidas = col.concluidas, totalAtv = col.total_atividades, totalEmpresas = col.total_empresas;
-        if (String(col.colaborador.id) === String(this.colaborador?.id) && this._empresasFixadas?.length && this._statusData?.geral) {
-          const fixadasExtras = this._empresasFixadas
-            .filter(f => !col.empresas.some(e => e.empresa.id === f.id))
-            .map(f => this._statusData.geral.find(g => g.empresa.id === f.id))
-            .filter(Boolean);
-          if (fixadasExtras.length) {
-            concluidas   += fixadasExtras.reduce((s, e) => s + e.concluidas, 0);
-            totalAtv     += fixadasExtras.reduce((s, e) => s + e.total, 0);
-            totalEmpresas += fixadasExtras.length;
-            pct = totalAtv > 0 ? Math.round((concluidas / totalAtv) * 100) : 0;
-          }
-        }
-        const cor = this._statusColor(pct);
+        // O % conta só a carteira (empresas vinculadas); as eventuais aparecem à parte
+        const pct = col.pct, concluidas = col.concluidas, totalAtv = col.total_atividades, totalEmpresas = col.total_empresas;
+        const nEventuais = (col.eventuais || []).length;
+        const cor = totalEmpresas ? this._statusColor(pct) : '#cbd5e1';
         const offset = (CIRC * (1 - pct / 100)).toFixed(2);
         const iniciais = col.colaborador.nome.split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
         const fotoAvatar = col.colaborador.foto
@@ -4123,8 +4112,11 @@ class GridFlowApp {
             </div>
             <div class="collab-card-name">${col.colaborador.nome}</div>
             <div class="collab-card-role">${col.colaborador.funcao || 'Usuário'}</div>
-            <div class="collab-card-pct" style="color:${cor}">${pct}%</div>
-            <div class="collab-card-info">${concluidas}/${totalAtv} atividades · ${totalEmpresas} empresa${totalEmpresas !== 1 ? 's' : ''}</div>
+            <div class="collab-card-pct" style="color:${cor}">${totalEmpresas ? pct + '%' : '—'}</div>
+            <div class="collab-card-info">${totalEmpresas
+              ? `${concluidas}/${totalAtv} atividades · ${totalEmpresas} na carteira`
+              : 'Nenhuma empresa na carteira'}</div>
+            ${nEventuais ? `<div class="collab-card-info" style="color:#805ad5">+ ${nEventuais} eventua${nEventuais !== 1 ? 'is' : 'l'}</div>` : ''}
             <div class="collab-card-detail">Ver detalhes →</div>
           </div>`;
       }).join('')}
@@ -4147,19 +4139,9 @@ class GridFlowApp {
     const content   = document.getElementById('status-main-content');
     if (!summaryEl || !content) return;
 
-    // Merge fixadas companies for the current user
-    let empresasToShow = [...col.empresas];
-    const isCurrentUser = String(col.colaborador.id) === String(this.colaborador?.id);
-    if (isCurrentUser && this._empresasFixadas?.length && this._statusData?.geral) {
-      const fixadasExtras = this._empresasFixadas
-        .filter(f => !empresasToShow.some(e => e.empresa.id === f.id))
-        .map(f => {
-          const g = this._statusData.geral.find(g => g.empresa.id === f.id);
-          return g ? { ...g, _fixada: true } : null;
-        })
-        .filter(Boolean);
-      empresasToShow = [...empresasToShow, ...fixadasExtras];
-    }
+    // Carteira (vinculadas, contam no %) e eventuais (buscadas ou mexidas no ano, não contam)
+    const empresasToShow = [...col.empresas];
+    const eventuais = col.eventuais || [];
 
     const cor      = this._statusColor(col.pct);
     const iniciais = col.colaborador.nome.split(' ').filter(Boolean).map(p => p[0]).slice(0, 2).join('').toUpperCase();
@@ -4189,13 +4171,14 @@ class GridFlowApp {
             </div>
           </div>
           <div class="collab-detalhe-stats">
-            <div class="summary-stat"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4a5568" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="1"/><path d="M16 3H8a1 1 0 0 0-1 1v3h10V4a1 1 0 0 0-1-1z"/></svg></div><div class="summary-stat-value" style="color:#2d3748">${empresasToShow.length}</div><div class="summary-stat-label">Empresas</div></div>
+            <div class="summary-stat"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4a5568" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="15" rx="1"/><path d="M16 3H8a1 1 0 0 0-1 1v3h10V4a1 1 0 0 0-1-1z"/></svg></div><div class="summary-stat-value" style="color:#2d3748">${empresasToShow.length}</div><div class="summary-stat-label">Na carteira</div></div>
+            ${eventuais.length ? `<div class="summary-stat"><div class="summary-stat-icon" style="color:#805ad5;font-size:0.9rem">📍</div><div class="summary-stat-value" style="color:#805ad5">${eventuais.length}</div><div class="summary-stat-label">Eventuais</div></div>` : ''}
             <div class="summary-stat"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div><div class="summary-stat-value" style="color:#27ae60">${completas}</div><div class="summary-stat-label">100%</div></div>
             <div class="summary-stat summary-stat-blue"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3498db" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M14 4h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg></div><div class="summary-stat-value" style="color:#3498db">${col.concluidas}/${col.total_atividades}</div><div class="summary-stat-label">Feitas</div></div>
             <div class="summary-stat summary-stat-pink"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div><div class="summary-stat-value" style="color:${cor}">${col.pct}%</div><div class="summary-stat-label">Progresso</div></div>
           </div>
         </div>
-        <div class="status-progress-label" style="margin-top:12px">Progresso (${col.pct}%)</div>
+        <div class="status-progress-label" style="margin-top:12px">Progresso da carteira (${col.pct}%)</div>
         <div class="status-progress-track">
           <div class="status-progress-fill" style="width:${col.pct}%;background:${cor}"></div>
         </div>
@@ -4207,15 +4190,14 @@ class GridFlowApp {
     });
 
     const CIRC = 201.06;
-    content.innerHTML = `<div class="status-collab-grid">
-      ${empresasToShow.map(e => {
+    const cardEmpresa = (e, eventual) => {
         const cor2   = this._statusColor(e.pct);
         const offset = (CIRC * (1 - e.pct / 100)).toFixed(2);
-        const fixadaBadge = e._fixada
-          ? `<div style="font-size:0.65rem;font-weight:700;color:#805ad5;background:#faf5ff;border:1px solid #d6bcfa;padding:1px 7px;border-radius:10px;margin-top:2px;display:inline-block">📍 Pesquisada</div>`
+        const fixadaBadge = eventual
+          ? `<div style="font-size:0.65rem;font-weight:700;color:#805ad5;background:#faf5ff;border:1px solid #d6bcfa;padding:1px 7px;border-radius:10px;margin-top:2px;display:inline-block">📍 Eventual</div>`
           : '';
         return `
-          <div class="collab-status-card collab-clicavel" data-empid="${e.empresa.id}" style="cursor:pointer">
+          <div class="collab-status-card collab-clicavel" data-empid="${e.empresa.id}" style="cursor:pointer${eventual ? ';background:#fdfcff;border-style:dashed' : ''}">
             <div class="collab-ring-wrap">
               <svg width="80" height="80" viewBox="0 0 80 80" style="transform:rotate(-90deg)">
                 <circle cx="40" cy="40" r="32" fill="none" stroke="#e2e8f0" stroke-width="7"/>
@@ -4233,8 +4215,17 @@ class GridFlowApp {
             ${fixadaBadge}
             <div class="collab-card-detail">Ver detalhes →</div>
           </div>`;
-      }).join('')}
-    </div>`;
+    };
+    const titulo = (txt, sub) => `<div style="display:flex;align-items:baseline;gap:10px;margin:4px 2px 10px"><h3 style="margin:0;font-size:0.95rem;color:#1e293b">${txt}</h3><span style="font-size:0.76rem;color:#94a3b8">${sub}</span></div>`;
+    content.innerHTML =
+      titulo('Carteira', 'empresas vinculadas — contam no %') +
+      (empresasToShow.length
+        ? `<div class="status-collab-grid">${empresasToShow.map(e => cardEmpresa(e, false)).join('')}</div>`
+        : `<div class="card" style="color:#64748b;font-size:0.86rem">Nenhuma empresa vinculada. Vincule a carteira em <strong>Colaboradores</strong>, no botão 🏢 da pessoa.</div>`) +
+      (eventuais.length
+        ? `<div style="margin-top:22px">${titulo('Eventuais', 'buscadas ou mexidas no ano — não contam no %')}
+            <div class="status-collab-grid">${eventuais.map(e => cardEmpresa(e, true)).join('')}</div></div>`
+        : '');
 
     content.querySelectorAll('.collab-clicavel[data-empid]').forEach(card => {
       card.addEventListener('click', () => {
