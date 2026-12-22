@@ -411,7 +411,18 @@ class GridFlowApp {
     this.renderizarConteudo();
   }
 
+  // O preenchimento automático do navegador às vezes põe o email de login numa busca; desfaz isso
+  _limparAutopreenchimento() {
+    const meu = (this.usuarioEmail || '').toLowerCase();
+    if (!meu) return;
+    const limpar = () => document.querySelectorAll('#app-content input[type="text"], #app-content input[type="search"], #app-content input:not([type])').forEach(i => {
+      if (i.value.trim().toLowerCase() === meu && document.activeElement !== i) { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    [150, 600, 1500].forEach(ms => setTimeout(limpar, ms));
+  }
+
   async renderizarConteudo() {
+    this._limparAutopreenchimento();
     const content = document.getElementById('app-content');
     switch (this.currentTab) {
       case 'dashboard':
@@ -2748,7 +2759,7 @@ class GridFlowApp {
 
             <div style="margin-bottom:14px">
               <label style="font-size:0.8rem;font-weight:600;color:#4a5568;display:block;margin-bottom:4px">E-mail</label>
-              <input id="emp-email" type="email" placeholder="contato@empresa.com.br"
+              <input id="emp-email" type="email" placeholder="contato@empresa.com.br" autocomplete="off"
                 style="width:100%;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.9rem">
             </div>
 
@@ -3336,7 +3347,7 @@ class GridFlowApp {
 
           <div style="margin-bottom:12px">
             <label style="font-size:0.8rem;font-weight:600;color:#4a5568;display:block;margin-bottom:4px">E-mail <span style="color:#e53e3e">*</span></label>
-            <input id="col-email" type="email" placeholder="colaborador@empresa.com.br"
+            <input id="col-email" type="email" placeholder="colaborador@empresa.com.br" autocomplete="off"
               style="width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
           </div>
 
@@ -3345,7 +3356,7 @@ class GridFlowApp {
               <span id="col-senha-label">Senha</span>
               <span style="color:#718096;font-weight:400" id="col-senha-dica"> (mínimo 6 caracteres)</span>
             </label>
-            <input id="col-senha" type="password" placeholder="••••••••"
+            <input id="col-senha" type="password" placeholder="••••••••" autocomplete="new-password"
               style="width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
           </div>
 
@@ -3738,7 +3749,7 @@ class GridFlowApp {
           </div>
           <div style="position:relative;display:flex;align-items:center">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a0aec0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="position:absolute;left:12px;pointer-events:none"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="cfg-search" class="cfg-search-input"
+            <input autocomplete="off" type="text" id="cfg-search" class="cfg-search-input"
               placeholder="Buscar empresa pelo nome..."
               value="${empresa ? empresa.nome : ''}" style="padding-left:36px">
             <div id="cfg-search-results" class="search-results"></div>
@@ -3939,7 +3950,7 @@ class GridFlowApp {
           <div class="status-controls">
             <div class="status-search-wrap">
               ${icoSearch}
-              <input id="status-search" class="status-search" placeholder="Buscar empresa..." value="${this._statusSearch || ''}">
+              <input autocomplete="off" id="status-search" class="status-search" placeholder="Buscar empresa..." value="${this._statusSearch || ''}">
             </div>
             <div class="status-view-toggle">
               <button class="btn-status-view${this._statusView === 'colaboradores' ? ' active' : ''}" data-view="colaboradores">${icoUsers} Colaboradores</button>
@@ -5852,7 +5863,7 @@ class GridFlowApp {
             </div>
             <div>
               <label style="display:block;font-size:0.82rem;font-weight:600;color:#4a5568;margin-bottom:4px">Email Destino</label>
-              <input type="email" id="msg-email-destino" required placeholder="cliente@empresa.com.br" style="width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
+              <input type="email" id="msg-email-destino" autocomplete="off" required placeholder="cliente@empresa.com.br" style="width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
             </div>
             <div style="display:flex;align-items:center;gap:8px">
               <label class="toggle-ativo">
