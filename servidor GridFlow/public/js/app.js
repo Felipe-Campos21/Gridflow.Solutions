@@ -4381,74 +4381,119 @@ class GridFlowApp {
 
     const habilitadas = atividades.filter(a => a.habilitada);
     const anuaisIds   = this._idsAtividadesAnuais(habilitadas, empresa.regime_tributario || '');
-    const mensais     = habilitadas.filter(a => !anuaisIds.has(a.atividade_id));
-    const anuais      = habilitadas.filter(a => anuaisIds.has(a.atividade_id));
     const registros   = {};   // '05/2026:12' -> registro
     const registroAno = {};   // 12 -> registro de qualquer mês (atividades anuais)
     historicoAno.forEach(h => { registros[h.periodo + ':' + h.atividade_id] ||= h; registroAno[h.atividade_id] ||= h; });
 
-    const itemHtml = (a, periodo, h) => {
-      const st = h ? (h.status === 'OK' ? 'ok' : 'na') : '';
-      const dica = h ? `${h.status}, por ${h.usuario || '—'} em ${h.data || '—'}${h.observacao ? '\n' + h.observacao : ''}` : 'Clique para preencher';
-      return `<button type="button" class="st-item ${st}" data-id="${a.atividade_id}" data-nome="${_txt(a.nome)}" data-grupo="${_txt(a.grupo)}"
-        data-status="${st.toUpperCase()}" data-periodo="${periodo}" title="${_txt(dica)}"><span class="st-marca">${st === 'ok' ? '✓' : st === 'na' ? '–' : ''}</span><span>${_txt(a.nome)}${st === 'na' ? ' <small>N/A</small>' : ''}${h?.observacao || h?.anexos?.length ? ' <small>com obs.</small>' : ''}</span></button>`;
+    // Meses que já deviam estar feitos: até o mês selecionado no topo
+    const mesLimite = this.periodo ? parseInt(this.periodo.split('/')[0]) : 12;
+    const perDe = i => String(i).padStart(2, '0') + '/' + anoAtual;
+    const regMes = (a, i) => registros[perDe(i) + ':' + a.atividade_id];
+    const atrasosDe = a => anuaisIds.has(a.atividade_id)
+      ? (registroAno[a.atividade_id] ? [] : [0])
+      : Array.from({ length: mesLimite }, (_, k) => k + 1).filter(i => !regMes(a, i));
+
+    // ── Resumo por setor ─────────────────────────────────────────────────
+    const setores = {};
+    habilitadas.forEach(a => {
+      const s = setores[a.setor || ''] ||= { nome: a.setor || '', atvs: [], feitasPeriodo: 0, atrasos: 0, maisAntigo: 13 };
+      s.atvs.push(a);
+      const anual = anuaisIds.has(a.atividade_id);
+      if (anual ? registroAno[a.atividade_id] : registros[this.periodo + ':' + a.atividade_id]) s.feitasPeriodo++;
+      const at = atrasosDe(a);
+      s.atrasos += at.length;
+      if (at.length) s.maisAntigo = Math.min(s.maisAntigo, at[0] || 1);
+    });
+    const lista = Object.values(setores).sort((a, b) => b.atrasos - a.atrasos || a.nome.localeCompare(b.nome));
+    if (this._stEmpSetorDe !== empresa.id || !(this._stEmpSetor in setores || this._stEmpSetor === '__todos__')) {
+      this._stEmpSetorDe = empresa.id;
+      this._stEmpSetor = lista.length > 1 ? (lista[0].atrasos ? lista[0].nome : '__todos__') : '__todos__';
+    }
+    const soFalta = this._stSoFalta ?? true;
+    const nomeSetor = n => n || 'Sem setor';
+    const mesCurto = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+
+    const cardSetor = (chave, titulo, atvs, feitas, atrasos, maisAntigo) => {
+      const pct = atvs ? Math.round(feitas / atvs * 100) : 0, c = this._statusColor(pct);
+      const ativo = this._stEmpSetor === chave;
+      return `<button type="button" class="st-setor-card${ativo ? ' ativo' : ''}" data-setor="${_txt(chave)}">
+        <div class="st-setor-topo"><span>${_txt(titulo)}</span><strong style="color:${c}">${pct}%</strong></div>
+        <div class="status-progress-track"><div class="status-progress-fill" style="width:${pct}%;background:${c}"></div></div>
+        <div class="st-setor-info">${feitas}/${atvs} em ${this.periodo}</div>
+        <div class="st-setor-atraso ${atrasos ? '' : 'emdia'}">${atrasos
+          ? `${atrasos} pendência${atrasos !== 1 ? 's' : ''} no ano${maisAntigo <= 12 ? ` · desde ${nomeMes[maisAntigo - 1].toLowerCase()}` : ''}`
+          : 'Em dia'}</div>
+      </button>`;
     };
-    const secaoHtml = (titulo, classe, lista, periodoDe, registroDe) => {
+    const tot = lista.reduce((t, s) => ({ atvs: t.atvs + s.atvs.length, feitas: t.feitas + s.feitasPeriodo, atrasos: t.atrasos + s.atrasos, antigo: Math.min(t.antigo, s.maisAntigo) }), { atvs: 0, feitas: 0, atrasos: 0, antigo: 13 });
+    const cardsHtml = (lista.length > 1 ? cardSetor('__todos__', 'Todos os setores', tot.atvs, tot.feitas, tot.atrasos, tot.antigo) : '') +
+      lista.map(s => cardSetor(s.nome, nomeSetor(s.nome), s.atvs.length, s.feitasPeriodo, s.atrasos, s.maisAntigo)).join('');
+
+    // ── Grade: atividades x meses do setor escolhido ─────────────────────
+    const escolhidos = this._stEmpSetor === '__todos__' ? lista : lista.filter(s => s.nome === this._stEmpSetor);
+    const celula = (a, i) => {
+      const per = perDe(i), h = regMes(a, i);
+      const st = h ? (h.status === 'OK' ? 'ok' : 'na') : (i <= mesLimite ? 'falta' : 'futuro');
+      const dica = h ? `${h.status}, por ${h.usuario || '—'} em ${h.data || '—'}${h.observacao ? '\n' + h.observacao : ''}` : `${nomeMes[i - 1]}: ${st === 'falta' ? 'pendente' : 'ainda não venceu'} — clique para preencher`;
+      return `<td><button type="button" class="st-cel ${st}${per === this.periodo ? ' atual' : ''}" data-id="${a.atividade_id}" data-nome="${_txt(a.nome)}" data-status="${h ? st.toUpperCase() : ''}" data-grupo="${_txt(a.grupo)}" data-periodo="${per}" title="${_txt(a.nome + '\n' + dica)}">${st === 'ok' ? '✓' : st === 'na' ? '–' : ''}</button></td>`;
+    };
+    const linhaMensal = a => {
+      const n = atrasosDe(a).length;
+      return `<tr><th class="st-atv" title="${_txt(a.descricao || a.nome)}">${_txt(a.nome)}</th>${Array.from({ length: 12 }, (_, k) => celula(a, k + 1)).join('')}<td class="st-falta-n">${n ? n : ''}</td></tr>`;
+    };
+    const linhaAnual = a => {
+      const h = registroAno[a.atividade_id];
+      const st = h ? (h.status === 'OK' ? 'ok' : 'na') : 'falta';
+      const per = h?.periodo || this.periodo;
+      return `<tr><th class="st-atv">${_txt(a.nome)}</th><td colspan="12" class="st-anual-cel">
+        <button type="button" class="st-cel ${st}" data-id="${a.atividade_id}" data-nome="${_txt(a.nome)}" data-status="${h ? st.toUpperCase() : ''}" data-grupo="${_txt(a.grupo)}" data-periodo="${per}">${st === 'ok' ? '✓' : st === 'na' ? '–' : ''}</button>
+        <span>${h ? `${h.status === 'OK' ? 'Feito' : 'Não aplicável'} em ${per}${h.usuario ? ' por ' + _txt(h.usuario) : ''}` : `Pendente em ${anoAtual}`}</span></td><td class="st-falta-n">${h ? '' : 1}</td></tr>`;
+    };
+    const blocoSetor = s => {
       const grupos = {};
-      lista.forEach(a => { (grupos[a.grupo || 'Geral'] ||= []).push(a); });
-      return `
-        <div class="st-secao ${classe}">${titulo} <span>${lista.length}</span></div>
-        <div class="st-colunas">${Object.keys(grupos).sort().map(g => `
-          <div class="st-grupo"><div class="st-grupo-nome">${_txt(g)}</div>${grupos[g].map(a => itemHtml(a, periodoDe(a), registroDe(a))).join('')}</div>`).join('')
-          || `<div class="st-vazio">${classe === 'falta' ? 'Nada pendente' : 'Nada feito ainda'}</div>`}</div>`;
+      s.atvs.forEach(a => { (grupos[a.grupo || 'Geral'] ||= []).push(a); });
+      const linhas = Object.keys(grupos).sort().map(g => {
+        const atvs = grupos[g].filter(a => !soFalta || atrasosDe(a).length);
+        if (!atvs.length) return '';
+        return `<tr class="st-grupo-linha"><th colspan="14">${_txt(g)}${(this._carregarGruposConfig()[g]?.prazo) ? ` <small>${_txt(this._carregarGruposConfig()[g].prazo)}</small>` : ''}</th></tr>` +
+          atvs.map(a => anuaisIds.has(a.atividade_id) ? linhaAnual(a) : linhaMensal(a)).join('');
+      }).join('');
+      return `${this._stEmpSetor === '__todos__' ? `<tr class="st-setor-linha"><th colspan="14">${_txt(nomeSetor(s.nome))}</th></tr>` : ''}${linhas}`;
     };
-    const blocoHtml = (lista, periodoDe, registroDe) =>
-      secaoHtml('Falta fazer', 'falta', lista.filter(a => !registroDe(a)), periodoDe, registroDe) +
-      secaoHtml('Feito', 'feito', lista.filter(a => registroDe(a)), periodoDe, registroDe);
+    const corpo = escolhidos.map(blocoSetor).join('');
+    const grade = !habilitadas.length
+      ? '<div class="desemp-vazio">Nenhuma atividade habilitada para esta empresa</div>'
+      : !corpo.replace(/<tr class="st-setor-linha">.*?<\/tr>/g, '')
+        ? `<div class="st-emdia">✓ Tudo em dia até ${nomeMes[mesLimite - 1].toLowerCase()}${this._stEmpSetor !== '__todos__' ? ' em ' + _txt(nomeSetor(this._stEmpSetor)) : ''}.</div>`
+        : `<div class="st-grade-wrap"><table class="st-grade">
+            <thead><tr><th class="st-atv">Atividade</th>${mesCurto.map((m, k) => `<th class="${perDe(k + 1) === this.periodo ? 'atual' : ''}${k + 1 > mesLimite ? ' futuro' : ''}"><button type="button" data-preencher="${perDe(k + 1)}" title="Preencher várias atividades de ${nomeMes[k].toLowerCase()}">${m}</button></th>`).join('')}<th title="Pendências até ${nomeMes[mesLimite - 1].toLowerCase()}">Faltam</th></tr></thead>
+            <tbody>${corpo}</tbody></table></div>`;
 
-    const anuaisHtml = !anuais.length ? '' : `
-      <div class="card" style="margin-bottom:14px">
-        <h3>Obrigações anuais ${anoAtual}</h3>
-        ${blocoHtml(anuais, a => registroAno[a.atividade_id]?.periodo || this.periodo, a => registroAno[a.atividade_id])}
-      </div>`;
-
-    let feitasAno = 0;
-    const mesesHtml = !mensais.length ? '<div class="desemp-vazio">Nenhuma atividade mensal habilitada para esta empresa</div>' : nomeMes.map((nome, i) => {
-      const per    = String(i + 1).padStart(2, '0') + '/' + anoAtual;
-      const reg    = a => registros[per + ':' + a.atividade_id];
-      const feitas = mensais.filter(reg).length;
-      const pct    = Math.round((feitas / mensais.length) * 100);
-      feitasAno += feitas;
-      return `
-        <section class="st-mes ${per === this.periodo ? 'atual' : ''}">
-          <div class="st-mes-topo">
-            <strong>${nome}</strong>
-            <span class="st-pct" style="color:${this._statusColor(pct)}">${pct}%</span>
-            <button type="button" class="btn btn-secondary btn-sm" data-preencher="${per}" title="Preencher várias atividades deste mês">Preencher</button>
-          </div>
-          <div class="status-progress-track"><div class="status-progress-fill" style="width:${pct}%;background:${this._statusColor(pct)}"></div></div>
-          ${blocoHtml(mensais, () => per, reg)}
-        </section>`;
-    }).join('');
-    const totalAno = mensais.length * 12;
-    const pctAnual = totalAno ? Math.round((feitasAno / totalAno) * 100) : 0;
-
-    content.innerHTML = anuaisHtml + `
+    content.innerHTML = `
+      <div class="st-setores status-meses">${cardsHtml}</div>
       <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0">Visão mensal ${anoAtual}</h3>
-          <span style="font-size:1rem;font-weight:700;color:${this._statusColor(pctAnual)}">${pctAnual}% no ano</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <h3 style="margin:0">${this._stEmpSetor === '__todos__' ? 'Todos os setores' : _txt(nomeSetor(this._stEmpSetor))} · ${anoAtual}</h3>
+          <div style="display:flex;align-items:center;gap:14px;font-size:0.78rem;color:#64748b">
+            <span class="st-legenda"><i class="ok">✓</i> feito <i class="na">–</i> não aplicável <i class="falta"></i> pendente <i class="futuro"></i> a vencer</span>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="st-so-falta" ${soFalta ? 'checked' : ''}> Só o que falta</label>
+          </div>
         </div>
-        <div class="status-progress-track" style="margin-bottom:16px">
-          <div class="status-progress-fill" style="width:${pctAnual}%;background:${this._statusColor(pctAnual)}"></div>
-        </div>
-        <div class="status-meses">${mesesHtml}</div>
+        ${grade}
       </div>`;
 
-    content.querySelectorAll('.st-item').forEach(btn => btn.addEventListener('click', () => {
+    content.querySelectorAll('.st-setor-card').forEach(btn => btn.addEventListener('click', () => {
+      this._stEmpSetor = btn.dataset.setor;
+      this._renderEmpresaDetalhe(empData);
+    }));
+    document.getElementById('st-so-falta')?.addEventListener('change', e => {
+      this._stSoFalta = e.target.checked;
+      this._renderEmpresaDetalhe(empData);
+    });
+    content.querySelectorAll('.st-cel').forEach(btn => btn.addEventListener('click', () => {
       const id = parseInt(btn.dataset.id), periodo = btn.dataset.periodo;
       this.abrirModalAtividade(btn, empresa.id, {
-        empresa, periodo, historico: registros[periodo + ':' + id],
+        empresa, periodo, historico: registros[periodo + ':' + id] || (anuaisIds.has(id) ? registroAno[id] : undefined),
         atividade: atividades.find(a => a.atividade_id === id),
         filiais: integrados.includes(btn.dataset.grupo || 'Geral') ? filiais : []
       });
