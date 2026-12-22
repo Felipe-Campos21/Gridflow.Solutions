@@ -54,6 +54,7 @@ function supabaseRequest(basePath, endpoint, options = {}) {
                   }
           }, res => {
                   let data = '';
+                  res.setEncoding('utf8'); // junta os pedaços sem quebrar acentos (ç, õ...) que caem na divisa
                   res.on('data', c => data += c);
                   res.on('end', () => {
                             try { resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null }); }
@@ -141,6 +142,7 @@ async function enviarEmailSmtp(emailObj) {
             }
         }, res => {
             let data = '';
+            res.setEncoding('utf8'); // junta os pedaços sem quebrar acentos (ç, õ...) que caem na divisa
             res.on('data', c => data += c);
             res.on('end', () => {
                 let parsed = null;
@@ -340,6 +342,7 @@ function geminiFetch(messages) {
             headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
         }, res => {
             let data = '';
+            res.setEncoding('utf8'); // junta os pedaços sem quebrar acentos (ç, õ...) que caem na divisa
             res.on('data', c => data += c);
             res.on('end', () => { try { resolve(JSON.parse(data)); } catch { resolve(null); } });
         });
@@ -511,6 +514,7 @@ async function prepararColaborador(body, idAtual) {
 function readBody(req) {
     if (!req._corpo) req._corpo = new Promise((resolve, reject) => {
           let data = '';
+          req.setEncoding('utf8'); // junta os pedaços sem quebrar acentos (ç, õ...) que caem na divisa
           req.on('data', c => data += c);
           req.on('end', () => {
                   try { resolve(JSON.parse(data || '{}')); }

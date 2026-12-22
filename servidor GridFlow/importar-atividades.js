@@ -48,6 +48,7 @@ function post(atividade) {
     const lib = RENDER_URL ? https : http;
     const req = lib.request(opts, res => {
       let data = '';
+      res.setEncoding('utf8'); // junta os pedaços sem quebrar acentos (ç, õ...) que caem na divisa
       res.on('data', d => data += d);
       res.on('end', () => {
         try {

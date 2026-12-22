@@ -1451,3 +1451,31 @@ body {
 .st-legenda i.na { background: #94a3b8; border-color: #94a3b8; }
 .st-legenda i.falta { background: #fef2f2; border-color: #fca5a5; }
 .st-legenda i.futuro { background: #f8fafc; border-color: #eef2f7; }
+
+/* ── Status > empresa: cabeçalho ── */
+.ste-cab { padding: 16px 20px !important; }
+.ste-topo { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.ste-selo { width: 52px; height: 52px; border-radius: 14px; color: #fff; font-weight: 800; font-size: 1.15rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; box-shadow: 0 4px 12px rgba(15,23,42,.15); letter-spacing: .02em; }
+.ste-id { min-width: 160px; flex: 1; }
+.ste-nome { font-weight: 800; font-size: 1.12rem; color: #0f172a; line-height: 1.2; }
+.ste-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.ste-chip { font-size: 0.72rem; font-weight: 600; color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 2px 9px; border-radius: 20px; }
+.ste-regua { display: flex; align-items: flex-end; gap: 4px; height: 64px; padding: 0 6px; }
+.ste-mes { display: flex; flex-direction: column; align-items: center; gap: 3px; background: none; border: none; padding: 0; cursor: pointer; font: inherit; }
+.ste-barra { width: 14px; height: 44px; background: #f1f5f9; border-radius: 4px; display: flex; align-items: flex-end; overflow: hidden; }
+.ste-barra i { display: block; width: 100%; border-radius: 4px; transition: height .3s; }
+.ste-mes-nome { font-size: 0.66rem; font-weight: 700; color: #94a3b8; }
+.ste-mes.atual .ste-mes-nome { color: #1d4ed8; }
+.ste-mes.atual .ste-barra { box-shadow: 0 0 0 2px #93c5fd; }
+.ste-mes.futuro .ste-barra { background: repeating-linear-gradient(45deg, #f8fafc, #f8fafc 3px, #eef2f7 3px, #eef2f7 6px); }
+.ste-mes:hover .ste-barra { box-shadow: 0 0 0 2px #3b82f6; }
+.ste-anel { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
+.ste-anel-txt { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.ste-anel-txt strong { font-size: 1.05rem; font-weight: 800; }
+.ste-anel-txt span { font-size: 0.6rem; color: #94a3b8; font-weight: 600; }
+.ste-numeros { display: flex; flex-direction: column; gap: 2px; font-size: 0.78rem; color: #64748b; min-width: 84px; }
+.ste-numeros strong { font-size: 0.95rem; margin-right: 3px; }
+.ste-alerta { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 12px; padding: 8px 12px; border-radius: 10px; border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; font: inherit; font-size: 0.84rem; cursor: pointer; text-align: left; }
+.ste-alerta em { margin-left: auto; font-style: normal; font-weight: 700; }
+.ste-alerta:hover { background: #fee2e2; }
+.ste-alerta.ok { border-color: #bbf7d0; background: #f0fdf4; color: #166534; cursor: default; }

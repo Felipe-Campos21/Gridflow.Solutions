@@ -4326,38 +4326,70 @@ class GridFlowApp {
     const content   = document.getElementById('status-main-content');
     if (!summaryEl || !content) return;
 
-    const cor = this._statusColor(empData.pct);
     const nomeMes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
     const anoAtual = this.periodo ? parseInt(this.periodo.split('/')[1]) : new Date().getFullYear();
 
-    // Header da empresa
-    summaryEl.innerHTML = `
-      <div class="card status-summary-card">
-        <div class="collab-detalhe-header">
-          <button class="btn btn-secondary btn-sm" id="btn-emp-voltar">← Voltar</button>
-          <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0">
-            <div>
-              <div style="font-weight:700;font-size:1rem;color:#2d3748">${empData.empresa.nome}</div>
-              <div style="font-size:0.78rem;color:#718096">${empData.empresa.codigo_interno ? `#${empData.empresa.codigo_interno}` : ''}${empData.empresa.regime_tributario ? ` · ${empData.empresa.regime_tributario}` : ''}</div>
+    // Cabeçalho da empresa: pinta já o nome e, depois de carregar, a régua do ano, o anel do mês e o alerta
+    const iniciais = (empData.empresa.nome || '?').split(/\s+/).filter(w => w.length > 2 || /^[A-Z0-9]/.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+    const responsaveis = (this._statusData?.colaboradores || [])
+      .filter(c => c.empresas.some(e => e.empresa.id === empData.empresa.id)).map(c => c.colaborador.nome.split(' ')[0]);
+    const pintarCabecalho = info => {
+      const pct = info ? info.pct : empData.pct, c = this._statusColor(pct);
+      const R = 30, CIRC = 2 * Math.PI * R;
+      const chips = [
+        empData.empresa.codigo_interno ? `#${_txt(empData.empresa.codigo_interno)}` : '',
+        empData.empresa.regime_tributario ? _txt(empData.empresa.regime_tributario) : '',
+        responsaveis.length ? `👤 ${_txt(responsaveis.join(', '))}` : ''
+      ].filter(Boolean).map(t => `<span class="ste-chip">${t}</span>`).join('');
+      const regua = info ? `
+        <div class="ste-regua" title="% feito de cada mês (atividades mensais)">
+          ${info.meses.map((m, k) => `
+            <button type="button" class="ste-mes${m.atual ? ' atual' : ''}${m.futuro ? ' futuro' : ''}" data-preencher-mes="${m.per}" title="${nomeMes[k]}: ${m.futuro ? 'a vencer' : m.pct + '% feito'}">
+              <span class="ste-barra"><i style="height:${m.futuro ? 0 : Math.max(m.pct, 4)}%;background:${m.futuro ? 'transparent' : this._statusColor(m.pct)}"></i></span>
+              <span class="ste-mes-nome">${nomeMes[k].slice(0, 1)}</span>
+            </button>`).join('')}
+        </div>` : '<div class="ste-regua"></div>';
+      const alerta = info?.pior ? `
+        <button type="button" class="ste-alerta" data-ir-setor="${_txt(info.pior.nome)}">
+          <span>⚠</span> Mais atrasado: <strong>${_txt(info.pior.nome || 'Sem setor')}</strong> — ${info.pior.atrasos} pendência${info.pior.atrasos !== 1 ? 's' : ''}${info.pior.maisAntigo <= 12 ? ` desde ${nomeMes[info.pior.maisAntigo - 1].toLowerCase()}` : ''} <em>ver →</em>
+        </button>` : info ? `<div class="ste-alerta ok">✓ Nenhuma pendência até ${nomeMes[info.mesLimite - 1].toLowerCase()}</div>` : '';
+      summaryEl.innerHTML = `
+        <div class="card status-summary-card ste-cab">
+          <div class="ste-topo">
+            <button class="btn btn-secondary btn-sm" id="btn-emp-voltar">← Voltar</button>
+            <div class="ste-selo" style="background:linear-gradient(135deg, ${c}, ${c}cc)">${_txt(iniciais)}</div>
+            <div class="ste-id">
+              <div class="ste-nome">${_txt(empData.empresa.nome)}</div>
+              <div class="ste-chips">${chips}</div>
+            </div>
+            ${regua}
+            <div class="ste-anel">
+              <svg width="76" height="76" viewBox="0 0 76 76" style="transform:rotate(-90deg)">
+                <circle cx="38" cy="38" r="${R}" fill="none" stroke="#edf2f7" stroke-width="8"/>
+                <circle cx="38" cy="38" r="${R}" fill="none" stroke="${c}" stroke-width="8" stroke-linecap="round"
+                  stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${(CIRC * (1 - pct / 100)).toFixed(2)}"/>
+              </svg>
+              <div class="ste-anel-txt"><strong style="color:${c}">${pct}%</strong><span>${this.periodo}</span></div>
+            </div>
+            <div class="ste-numeros">
+              <div><strong style="color:#16a34a">${info ? info.ok : empData.ok}</strong> feitas</div>
+              <div><strong style="color:#64748b">${info ? info.na : empData.nao_aplicavel}</strong> N/A</div>
+              <div><strong style="color:#dc2626">${info ? info.faltam : empData.pendentes}</strong> faltam</div>
             </div>
           </div>
-          <div class="collab-detalhe-stats">
-            <div class="summary-stat"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4a5568" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M14 4h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg></div><div class="summary-stat-value" style="color:#2d3748">${empData.total}</div><div class="summary-stat-label">Total</div></div>
-            <div class="summary-stat"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div><div class="summary-stat-value" style="color:#27ae60">${empData.ok}</div><div class="summary-stat-label">OK</div></div>
-            ${empData.nao_aplicavel > 0 ? `<div class="summary-stat"><div class="summary-stat-icon" style="font-size:1rem;color:#718096">—</div><div class="summary-stat-value" style="color:#718096">${empData.nao_aplicavel}</div><div class="summary-stat-label">N/A</div></div>` : ''}
-            <div class="summary-stat summary-stat-pink"><div class="summary-stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div><div class="summary-stat-value" style="color:${cor}">${empData.pct}%</div><div class="summary-stat-label">${this.periodo}</div></div>
-          </div>
-        </div>
-        <div class="status-progress-label" style="margin-top:12px">Progresso em ${this.periodo} (${empData.pct}%)</div>
-        <div class="status-progress-track">
-          <div class="status-progress-fill" style="width:${empData.pct}%;background:${cor}"></div>
-        </div>
-      </div>`;
-
-    document.getElementById('btn-emp-voltar')?.addEventListener('click', () => {
-      this._statusEmpresaDetalhe = null;
-      this._renderStatusContent();
-    });
+          ${alerta}
+        </div>`;
+      document.getElementById('btn-emp-voltar')?.addEventListener('click', () => {
+        this._statusEmpresaDetalhe = null;
+        this._renderStatusContent();
+      });
+      summaryEl.querySelectorAll('[data-preencher-mes]').forEach(b => b.addEventListener('click', () => this._abrirModalPreencher([b.dataset.preencherMes])));
+      summaryEl.querySelector('[data-ir-setor]')?.addEventListener('click', e => {
+        this._stEmpSetor = e.currentTarget.dataset.irSetor;
+        this._renderEmpresaDetalhe(empData);
+      });
+    };
+    pintarCabecalho(null);
 
     // Só mostra "carregando" ao abrir; depois de marcar algo, troca direto para não perder a rolagem
     if (String(content.dataset.empresa) !== String(empData.empresa.id) || !content.querySelector('.status-meses'))
@@ -4411,6 +4443,23 @@ class GridFlowApp {
     }
     const soFalta = this._stSoFalta ?? true;
     const nomeSetor = n => n || 'Sem setor';
+    {
+      const mensais = habilitadas.filter(a => !anuaisIds.has(a.atividade_id));
+      const anuais  = habilitadas.filter(a => anuaisIds.has(a.atividade_id));
+      const regPer  = a => anuaisIds.has(a.atividade_id) ? registroAno[a.atividade_id] : registros[this.periodo + ':' + a.atividade_id];
+      const ok = habilitadas.filter(a => regPer(a)?.status === 'OK').length;
+      const na = habilitadas.filter(a => regPer(a) && regPer(a).status !== 'OK').length;
+      pintarCabecalho({
+        pct: habilitadas.length ? Math.round((ok + na) / habilitadas.length * 100) : 0,
+        ok, na, faltam: habilitadas.length - ok - na, mesLimite,
+        pior: lista.find(s => s.atrasos) || null,
+        meses: Array.from({ length: 12 }, (_, k) => {
+          const i = k + 1, feitas = mensais.filter(a => regMes(a, i)).length;
+          return { per: perDe(i), atual: perDe(i) === this.periodo, futuro: i > mesLimite,
+                   pct: mensais.length ? Math.round(feitas / mensais.length * 100) : (anuais.length ? 0 : 100) };
+        })
+      });
+    }
     const mesCurto = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
     const cardSetor = (chave, titulo, atvs, feitas, atrasos, maisAntigo) => {
