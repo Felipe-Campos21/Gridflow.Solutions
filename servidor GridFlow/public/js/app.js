@@ -40,7 +40,7 @@ class GridFlowApp {
     this.usuario      = user.nome;
     this.usuarioEmail = (user.email || '').toLowerCase();
     this.contaId    = user.conta_id || null;
-    this.colaborador = { id: user.id, nome: user.nome, admin: user.admin, setor: user.setor || '' };
+    this.colaborador = { id: user.id, nome: user.nome, admin: user.admin, setor: user.setor || '', setores: user.setores || [], encarregado: user.encarregado || 0, setores_acompanha: user.setores_acompanha || [] };
     document.getElementById('current-user').textContent = user.nome;
     // Avatar provisório com inicial — será substituído com foto ao carregar colaboradores
     document.getElementById('user-avatar').textContent = user.nome.charAt(0).toUpperCase();
@@ -902,13 +902,14 @@ class GridFlowApp {
       const grupos = {};
       habilitadas.forEach(a => { (grupos[a.grupo || 'Geral'] = grupos[a.grupo || 'Geral'] || []).push(a); });
 
-      // Filtrar grupos pelo setor do colaborador (se definido)
+      // Mostra só os grupos dos setores que o perfil em uso enxerga (grupo sem setor aparece para todos).
+      // O servidor já filtra pela pessoa logada; aqui vale para o administrador usando outro perfil.
       const cfg = this._carregarGruposConfig();
-      const meuSetor = (this.colaborador?.setor || '').toLowerCase();
-      if (meuSetor) {
+      const visao = this._visaoSetores();
+      if (visao) {
         Object.keys(grupos).forEach(g => {
-          const gSetor = (cfg[g]?.setor || '').toLowerCase();
-          if (gSetor && gSetor !== meuSetor) delete grupos[g];
+          const gSetor = (cfg[g]?.setor || '').trim().toLowerCase();
+          if (gSetor && !visao.has(gSetor)) delete grupos[g];
         });
       }
 
@@ -2003,6 +2004,42 @@ class GridFlowApp {
     });
     return ids;
   }
+  // Todos os setores da conta: os criados em "Novo setor" e os usados nos grupos
+  _listaSetoresConta() {
+    const cfg = this._carregarGruposConfig();
+    const usados = Object.values(cfg).map(c => (c?.setor || '').trim()).filter(Boolean);
+    return [...new Set([...this._getSetoresPersonalizados(), ...usados])].sort((a, b) => a.localeCompare(b));
+  }
+
+  _setoresDe(c) {
+    const l = Array.isArray(c?.setores) ? c.setores.filter(Boolean) : [];
+    return l.length ? l : (c?.setor ? [c.setor] : []);
+  }
+
+  // Setores que o perfil enxerga, em minúsculas; null = todos (administrador ou sem setor definido)
+  _visaoSetores(c = this.colaborador) {
+    if (!c || c.admin || c.admin_conta) return null;
+    const proprios = this._setoresDe(c);
+    if (!proprios.length) return null;
+    const extras = c.encarregado ? (c.setores_acompanha || []) : [];
+    return new Set([...proprios, ...extras].map(s => String(s).trim().toLowerCase()));
+  }
+
+  // Caixas de marcar com os setores da conta
+  _checksSetoresHtml(classe, marcados = [], desabilitados = []) {
+    const setores = this._listaSetoresConta();
+    if (!setores.length) return '<div style="font-size:0.78rem;color:#a0aec0">Nenhum setor criado ainda (Atividades → Novo setor).</div>';
+    const m = new Set(marcados.map(s => s.toLowerCase())), d = new Set(desabilitados.map(s => s.toLowerCase()));
+    return `<div style="display:flex;flex-wrap:wrap;gap:6px">${setores.map(s => `
+      <label class="chk-setor" style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border:1px solid #e2e8f0;border-radius:20px;font-size:0.8rem;cursor:pointer;${d.has(s.toLowerCase()) ? 'opacity:.45;cursor:not-allowed' : ''}">
+        <input type="checkbox" class="${classe}" value="${_txt(s)}" ${m.has(s.toLowerCase()) ? 'checked' : ''} ${d.has(s.toLowerCase()) ? 'disabled' : ''}>${_txt(s)}
+      </label>`).join('')}</div>`;
+  }
+
+  _setoresMarcados(classe) {
+    return [...document.querySelectorAll('.' + classe + ':checked')].map(c => c.value);
+  }
+
   _getSetoresPersonalizados() {
     try { return JSON.parse(localStorage.getItem('gridflow_setores_' + (this.contaId || 'default')) || '[]'); } catch { return []; }
   }
@@ -2061,6 +2098,7 @@ class GridFlowApp {
       const cfg    = this._carregarGruposConfig();
       const subtab = this._atvSubtab || 'atividades';
       const setor  = this._atvSetor ?? null;
+      if (!this._modeloResumo) this._modeloResumo = await this.api('/api/modelo-padrao').catch(() => []);
 
       // ── Nível 1: seleção de setor ──────────────────────────────────────────
       if (setor === null) {
@@ -2142,6 +2180,21 @@ class GridFlowApp {
         : todosGrupos.filter(g => cfg[g]?.setor === setor);
 
       const _PRAZOS = ['Mensal','Trimestral','Semestral','Anual','Eventual'];
+      const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+      const modelo = setor === '__sem_setor__' ? null : (this._modeloResumo || []).find(m => semAcento(m.setor) === semAcento(setor));
+      const podePadrao = !!modelo && !!(this.colaborador?.admin || this.colaborador?.admin_conta);
+      const btnPadrao = podePadrao ? `
+              <button class="btn btn-padrao-setor" title="Acrescenta os grupos padrão que este setor ainda não tem; nada do que já existe é alterado"
+                style="display:flex;align-items:center;gap:5px;font-size:0.82rem;padding:6px 12px;background:#f0f9ff;border-color:#bae6fd;color:#0369a1">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg>
+                Atividades padrão
+              </button>` : '';
+      const vazioPadrao = podePadrao && !grupos.length ? `
+              <div style="margin:28px auto;max-width:420px;text-align:center;padding:24px;border:1.5px dashed #bae6fd;border-radius:14px;background:#f8fcff">
+                <div style="font-weight:800;color:#0c4a6e;margin-bottom:6px">Este setor ainda não tem atividades</div>
+                <div style="font-size:0.82rem;color:#475569;margin-bottom:14px">Comece pelo modelo do GridFlow: ${modelo.grupos} grupos e ${modelo.atividades} atividades de ${_txt(modelo.setor)}. Depois edite, apague ou acrescente o que quiser.</div>
+                <button class="btn btn-primary btn-padrao-setor">Usar atividades padrão</button>
+              </div>` : '';
 
       const abaAtividades = `
         <div style="display:grid;grid-template-columns:1fr 320px;gap:16px;align-items:start">
@@ -2155,12 +2208,16 @@ class GridFlowApp {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a0aec0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
                 <span style="font-weight:700;font-size:0.88rem;color:#1e293b">${labelSetor}</span>
               </div>
+              <div style="display:flex;gap:6px">
+              ${btnPadrao}
               <button class="btn btn-primary" id="btn-nova-atv" style="display:flex;align-items:center;gap:5px;font-size:0.82rem;padding:6px 14px">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 Nova
               </button>
+              </div>
             </div>
             <div id="atv-lista" style="max-height:calc(100vh - 200px);overflow-y:auto">
+              ${vazioPadrao}
               ${grupos.map(grupo => {
                 const atvsGrupo = this._todasAtividades.filter(a => (a.grupo || 'Geral') === grupo);
                 const prazo = cfg[grupo]?.prazo || '';
@@ -2362,6 +2419,22 @@ class GridFlowApp {
       this._atvSetor = null;
       this.renderizarConteudo();
     });
+
+    document.querySelectorAll('.btn-padrao-setor').forEach(btn => btn.addEventListener('click', async () => {
+      const setor = this._atvSetor;
+      if (!confirm(`Acrescentar ao setor "${setor}" os grupos padrão que ele ainda não tem?\n\nNada do que já existe é alterado. As atividades novas passam a valer para todas as empresas que atendem este setor.`)) return;
+      document.querySelectorAll('.btn-padrao-setor').forEach(b => { b.disabled = true; });
+      try {
+        const r = await this.api('/api/modelo-padrao/aplicar', { method: 'POST', body: JSON.stringify({ setor }) });
+        await this._sincronizarConfigConta();
+        const partes = [r.grupos_criados.length
+          ? `${r.atividades_criadas} atividades em ${r.grupos_criados.length} grupos: ${r.grupos_criados.join(', ')}.`
+          : 'Nenhum grupo novo: este setor já tem todos os grupos padrão.'];
+        if (r.grupos_ignorados.length) partes.push(`Mantidos como estavam (já existiam): ${r.grupos_ignorados.join(', ')}.`);
+        alert(partes.join('\n\n'));
+      } catch (e) { alert('Erro: ' + e.message); }
+      this.renderizarConteudo();
+    }));
 
     // Sub-tabs
     document.querySelectorAll('.atv-subtab-btn').forEach(btn => {
@@ -2707,6 +2780,14 @@ class GridFlowApp {
               </div>
             </div>
 
+            <div style="margin-bottom:14px">
+              <label style="font-size:0.8rem;font-weight:600;color:#4a5568;display:block;margin-bottom:6px">
+                Setores atendidos <span style="color:#718096;font-weight:400">(sem nenhum marcado = todos os setores)</span>
+              </label>
+              <div id="emp-setores-box">${this._checksSetoresHtml('emp-setor-chk')}</div>
+              <div style="font-size:0.72rem;color:#a0aec0;margin-top:4px">Atividades de setores não marcados não aparecem no checklist desta empresa nem contam no %.</div>
+            </div>
+
             <div style="margin-bottom:20px;display:flex;align-items:center;gap:10px">
               <label class="toggle-ativo">
                 <input id="emp-com-movimento" type="checkbox">
@@ -2841,6 +2922,8 @@ class GridFlowApp {
     document.getElementById('emp-segmento').value = emp.segmento || '';
     document.getElementById('emp-email').value = emp.email || '';
     document.getElementById('emp-com-movimento').checked = !!emp.com_movimento;
+    const setoresEmp = new Set((Array.isArray(emp.setores) ? emp.setores : []).map(s => s.toLowerCase()));
+    document.querySelectorAll('.emp-setor-chk').forEach(c => { c.checked = setoresEmp.has(c.value.toLowerCase()); });
     document.getElementById('emp-matriz-id').value = emp.matriz_id || '';
     document.getElementById('emp-form-titulo').textContent = 'Editar Empresa';
     // Aplicar máscara CNPJ ao pré-preencher
@@ -2925,6 +3008,7 @@ class GridFlowApp {
     document.getElementById('emp-segmento').value = '';
     document.getElementById('emp-email').value = '';
     document.getElementById('emp-com-movimento').checked = false;
+    document.querySelectorAll('.emp-setor-chk').forEach(c => { c.checked = false; });
     document.getElementById('emp-matriz-id').value = '';
     document.getElementById('emp-matriz-search').value = '';
     document.getElementById('emp-matriz-sel').style.display = 'none';
@@ -3117,6 +3201,7 @@ class GridFlowApp {
         segmento: document.getElementById('emp-segmento').value.trim(),
         email: document.getElementById('emp-email').value.trim(),
         com_movimento: document.getElementById('emp-com-movimento').checked ? 1 : 0,
+        setores: this._setoresMarcados('emp-setor-chk'),
         matriz_id: parseInt(document.getElementById('emp-matriz-id').value) || null,
       };
       try {
@@ -3146,6 +3231,7 @@ class GridFlowApp {
     try {
       const todos = await this.api('/api/colaboradores');
       const cols = todos.filter(c => c.ativo);
+      this._colsPorId = Object.fromEntries(cols.map(c => [String(c.id), c]));
       this._colsFotoBase64 = '';
       this._removerFoto = false;
       return `
@@ -3182,10 +3268,11 @@ class GridFlowApp {
                 </div>
                 <div>
                   <div style="display:flex;flex-direction:column;gap:4px">
-                    ${c.admin
+                    ${(c.admin_conta ?? c.admin)
                       ? '<span style="display:inline-flex;align-items:center;gap:4px;background:#fef3c7;color:#d97706;padding:3px 10px;border-radius:20px;font-size:0.73rem;font-weight:600"><svg width="10" height="10" viewBox="0 0 24 24" fill="#d97706" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> Admin</span>'
                       : '<span style="display:inline-flex;align-items:center;gap:4px;background:#f0f0f0;color:#718096;padding:3px 10px;border-radius:20px;font-size:0.73rem"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#718096" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Colaborador</span>'}
-                    ${c.setor ? `<span style="display:inline-flex;align-items:center;gap:3px;background:#ebf8ff;color:#2b6cb0;padding:2px 8px;border-radius:20px;font-size:0.68rem;font-weight:600"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> ${c.setor}</span>` : ''}
+                    ${!(c.admin_conta ?? c.admin) && c.encarregado ? '<span style="display:inline-flex;align-items:center;gap:4px;background:#ede9fe;color:#6d28d9;padding:3px 10px;border-radius:20px;font-size:0.73rem;font-weight:600">Encarregado</span>' : ''}
+                    ${this._setoresDe(c).map(setor => `<span style="display:inline-flex;align-items:center;gap:3px;background:#ebf8ff;color:#2b6cb0;padding:2px 8px;border-radius:20px;font-size:0.68rem;font-weight:600"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> ${_txt(setor)}</span>`).join('')}
                   </div>
                 </div>
                 <div style="display:flex;gap:5px">
@@ -3262,29 +3349,35 @@ class GridFlowApp {
               style="width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
           </div>
 
-          <div style="margin-bottom:12px">
+          <div style="margin-bottom:14px">
             <label style="font-size:0.8rem;font-weight:600;color:#4a5568;display:block;margin-bottom:4px">
-              Setor <span style="color:#718096;font-weight:400">(opcional)</span>
+              Setores <span style="color:#718096;font-weight:400">(opcional — pode marcar mais de um)</span>
             </label>
-            <input id="col-setor" type="text" placeholder="Ex: Contabilidade" list="setores-list-col"
-              style="width:100%;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;box-sizing:border-box">
-            <datalist id="setores-list-col">
-              <option value="Contabilidade">
-              <option value="Fiscal">
-              <option value="Financeiro">
-              <option value="Departamento Pessoal">
-              <option value="Societário">
-              <option value="Legalização">
-            </datalist>
+            <div id="col-setores-box">${this._checksSetoresHtml('col-setor-chk')}</div>
+            <div style="font-size:0.72rem;color:#a0aec0;margin-top:4px">Sem setor marcado, a pessoa vê as atividades de todos os setores.</div>
           </div>
 
-          <div style="margin-bottom:14px;display:flex;align-items:center;gap:10px">
+          <div style="margin-bottom:12px;display:flex;align-items:center;gap:10px">
             <label class="toggle-ativo" style="margin:0">
               <input id="col-admin" type="checkbox">
               <span class="toggle-slider"></span>
             </label>
             <span style="font-size:0.85rem;color:#4a5568">Administrador
               <span style="color:#718096;font-size:0.76rem">(acesso total)</span></span>
+          </div>
+
+          <div id="col-encarregado-linha" style="margin-bottom:12px;display:flex;align-items:center;gap:10px">
+            <label class="toggle-ativo" style="margin:0">
+              <input id="col-encarregado" type="checkbox">
+              <span class="toggle-slider"></span>
+            </label>
+            <span style="font-size:0.85rem;color:#4a5568">Encarregado
+              <span style="color:#718096;font-size:0.76rem">(acompanha a equipe dos setores dele)</span></span>
+          </div>
+
+          <div id="col-acompanha-box" style="display:none;margin:0 0 14px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+            <div style="font-size:0.78rem;font-weight:600;color:#4a5568;margin-bottom:6px">Também pode acompanhar</div>
+            <div id="col-acompanha-lista"></div>
           </div>
 
           <div style="margin-bottom:20px">
@@ -3335,6 +3428,25 @@ class GridFlowApp {
     this._colAtualId = null;
 
     const abrirPanel = () => { document.getElementById('col-form-panel').style.display = 'block'; };
+
+    // Encarregado só faz sentido para quem não é administrador; "acompanhar" lista os setores que não são dele
+    const atualizarPerfil = (acompanha = null) => {
+      const admin = document.getElementById('col-admin').checked;
+      const enc = document.getElementById('col-encarregado');
+      document.getElementById('col-encarregado-linha').style.display = admin ? 'none' : 'flex';
+      const mostrar = !admin && enc.checked;
+      document.getElementById('col-acompanha-box').style.display = mostrar ? 'block' : 'none';
+      const marcados = acompanha ?? this._setoresMarcados('col-acompanha-chk');
+      document.getElementById('col-acompanha-lista').innerHTML =
+        this._checksSetoresHtml('col-acompanha-chk', marcados, this._setoresMarcados('col-setor-chk'));
+    };
+    const marcarSetores = (classe, lista) => {
+      const m = new Set((lista || []).map(s => s.toLowerCase()));
+      document.querySelectorAll('.' + classe).forEach(c => { c.checked = m.has(c.value.toLowerCase()); });
+    };
+    document.getElementById('col-admin')?.addEventListener('change', () => atualizarPerfil());
+    document.getElementById('col-encarregado')?.addEventListener('change', () => atualizarPerfil());
+    document.getElementById('col-setores-box')?.addEventListener('change', () => atualizarPerfil());
     const fecharPanel = () => { document.getElementById('col-form-panel').style.display = 'none'; };
 
     const limparForm = () => {
@@ -3350,7 +3462,9 @@ class GridFlowApp {
       document.getElementById('col-foto-preview').style.background = '#e2e8f0';
       document.getElementById('col-foto-nome').textContent = 'Quadrada recomendada';
       document.getElementById('btn-foto-remover').style.display = 'none';
-      document.getElementById('col-setor').value = '';
+      marcarSetores('col-setor-chk', []);
+      document.getElementById('col-encarregado').checked = false;
+      atualizarPerfil([]);
       document.getElementById('form-col-titulo').textContent = 'Novo Colaborador';
       document.getElementById('form-col-icone').textContent = '+';
       this._colsFotoBase64 = '';
@@ -3408,7 +3522,9 @@ class GridFlowApp {
       const email = document.getElementById('col-email').value.trim();
       const senha = document.getElementById('col-senha').value;
       const admin = document.getElementById('col-admin').checked;
-      const setor = document.getElementById('col-setor').value.trim();
+      const setores = this._setoresMarcados('col-setor-chk');
+      const encarregado = !admin && document.getElementById('col-encarregado').checked;
+      const acompanha = encarregado ? this._setoresMarcados('col-acompanha-chk').filter(s => !setores.includes(s)) : [];
       if (!nome) { alert('Nome é obrigatório'); return; }
       if (!id && !email) { alert('E-mail é obrigatório para novo colaborador'); return; }
       if (!id && !senha) { alert('Senha é obrigatória para novo colaborador'); return; }
@@ -3419,7 +3535,7 @@ class GridFlowApp {
         const payload = {
           nome, funcao,
           admin_conta: admin ? 1 : 0,
-          setor: setor || null,
+          setores, encarregado: encarregado ? 1 : 0, setores_acompanha: acompanha,
           ...(email ? { email } : {}),
           ...(senha ? { senha } : {}),
           ...(foto !== undefined ? { foto } : {}),
@@ -3467,7 +3583,10 @@ class GridFlowApp {
         preview.style.background = this.avatarColor(btn.dataset.nome);
         document.getElementById('col-email').value = btn.dataset.email || '';
         document.getElementById('col-senha').value = '';
-        document.getElementById('col-setor').value = btn.dataset.setor || '';
+        const colEdit = this._colsPorId?.[btn.dataset.id] || {};
+        marcarSetores('col-setor-chk', this._setoresDe(colEdit));
+        document.getElementById('col-encarregado').checked = !!colEdit.encarregado;
+        atualizarPerfil(colEdit.setores_acompanha || []);
         document.getElementById('col-senha-label').textContent = 'Nova Senha';
         document.getElementById('col-senha-dica').textContent = ' (deixe em branco para não alterar)';
         abrirPanel();
@@ -3680,7 +3799,7 @@ class GridFlowApp {
     const container = document.getElementById('cfg-conteudo');
     container.innerHTML = '<div class="loading"></div>';
     try {
-      const atividades = await this.api(`/api/empresas/${empresaId}/atividades`);
+      const atividades = await this.api(`/api/empresas/${empresaId}/atividades?todas=1`);
       const nomeEmpresa = this.empresaConfigurar?.nome || this.empresaSelecionada?.nome || '';
       const grupos = {};
       atividades.forEach(a => { const g = a.grupo || 'Geral'; (grupos[g] = grupos[g] || []).push(a); });
@@ -3920,7 +4039,34 @@ class GridFlowApp {
         <div class="status-progress-track">
           <div class="status-progress-fill" style="width:${pctGeral}%;background:${cor}"></div>
         </div>
+        ${this._statusPorSetorHtml(geral)}
       </div>`;
+  }
+
+  // Progresso separado por setor (só aparece quando há mais de um setor no que a pessoa vê)
+  _statusPorSetorHtml(geral) {
+    const soma = {};
+    geral.forEach(e => Object.entries(e.por_setor || {}).forEach(([s, v]) => {
+      const t = soma[s] ||= { total: 0, concluidas: 0 };
+      t.total += v.total; t.concluidas += v.concluidas;
+    }));
+    const setores = Object.keys(soma).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b));
+    if (setores.length < 2) return '';
+    return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:14px">
+      ${setores.map(s => {
+        const { total, concluidas } = soma[s];
+        const pct = total ? Math.round(concluidas / total * 100) : 0, cor = this._statusColor(pct);
+        return `<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff">
+          <div style="display:flex;justify-content:space-between;font-size:0.8rem;font-weight:700;color:#2d3748">
+            <span>${_txt(s || 'Sem setor')}</span><span style="color:${cor}">${pct}%</span>
+          </div>
+          <div style="height:6px;background:#edf2f7;border-radius:4px;margin:6px 0 4px;overflow:hidden">
+            <div style="height:100%;width:${pct}%;background:${cor}"></div>
+          </div>
+          <div style="font-size:0.72rem;color:#718096">${concluidas}/${total} atividades</div>
+        </div>`;
+      }).join('')}
+    </div>`;
   }
 
   _renderStatusColaboradores() {

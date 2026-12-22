@@ -9,6 +9,8 @@ const url = require('url');
 const crypto = require('crypto');
 const { criarRotasTempo } = require('./tempo');
 const { criarRotasFixadas } = require('./fixadas');
+const { criarModeloPadrao } = require('./modelo-padrao');
+const { criarSetores, visaoDe, trabalhoDe, setoresDe, intersecao, lista: listaSetores } = require('./setores');
 
 const PORT = process.env.PORT || 5000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -426,7 +428,7 @@ async function autenticar(req) {
     if (!passe) return null;
     let item = colaboradoresCache.get(passe.id);
     if (!item || item.ate < Date.now()) {
-        const r = await sbFetch('colaboradores?id=eq.' + passe.id + '&ativo=eq.1&select=id,nome,email,conta_id,admin_conta,senha_hash');
+        const r = await sbFetch('colaboradores?id=eq.' + passe.id + '&ativo=eq.1&select=id,nome,email,conta_id,admin_conta,senha_hash,setor,setores,encarregado,setores_acompanha');
         if (r.status >= 400) throw new Error('Falha ao consultar colaborador');
         item = { ate: Date.now() + 30000, colab: r.body && r.body[0] };
         colaboradoresCache.set(passe.id, item);
@@ -485,6 +487,14 @@ async function prepararColaborador(body, idAtual) {
     if (body.senha) body.senha_hash = hashSenha(body.senha);
     delete body.senha;
     if (body.ativo !== undefined) body.ativo = body.ativo ? 1 : 0;
+    if (body.encarregado !== undefined) body.encarregado = body.encarregado ? 1 : 0;
+    for (const campo of ['setores', 'setores_acompanha']) {
+        if (body[campo] === undefined) continue;
+        const l = [...new Set(listaSetores(body[campo]))];
+        body[campo] = l.length ? l : null;
+    }
+    // A coluna antiga acompanha o primeiro setor, para quem ainda lê só ela
+    if (body.setores !== undefined) body.setor = body.setores ? body.setores[0] : null;
     if (body.email) {
         body.email = String(body.email).toLowerCase().trim();
         // O login identifica a pessoa só pelo email, então ele não pode se repetir
@@ -542,6 +552,39 @@ function serveFile(res, filePath) {
 // ------------------------------------------------------------------
 const rotasTempo = criarRotasTempo({ sbFetch, readBody, sendJson });
 const rotasFixadas = criarRotasFixadas({ sbFetch, readBody, sendJson });
+const setoresConta = criarSetores({ sbFetch });
+const modeloPadrao = criarModeloPadrao({ sbFetch });
+
+// empresa_id -> { atividade_id -> habilitada }
+function agruparHabilitacoes(eas) {
+    const mapa = {};
+    eas.forEach(ea => { (mapa[ea.empresa_id] ||= {})[ea.atividade_id] = ea.habilitada; });
+    return mapa;
+}
+
+// Progresso de uma empresa no período: só conta as atividades habilitadas, dos setores que a
+// empresa contrata e que a visão alcança; por_setor separa o mesmo resultado por setor
+function calcularEmpresa(emp, ativs, eaMap = {}, eHist, grupos, visao) {
+    const atvsHab = ativs.filter(a => eaMap[a.id] !== 0 && setoresConta.atividadeConta(a, emp, grupos, visao));
+    const ids = new Set(atvsHab.map(a => a.id));
+    const okIds = new Set(eHist.filter(h => h.status === 'OK' && ids.has(h.atividade_id)).map(h => h.atividade_id));
+    const naIds = new Set(eHist.filter(h => h.status === 'Não Aplicável' && ids.has(h.atividade_id)).map(h => h.atividade_id));
+    const feita = a => okIds.has(a.id) || naIds.has(a.id);
+    const total = atvsHab.length, concluidas = atvsHab.filter(feita).length;
+    const por_setor = {};
+    atvsHab.forEach(a => {
+        const s = por_setor[setoresConta.setorDaAtividade(a, grupos).nome] ||= { total: 0, concluidas: 0 };
+        s.total++; if (feita(a)) s.concluidas++;
+    });
+    return {
+        empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '', regime_tributario: emp.regime_tributario || '', setores: listaSetores(emp.setores) },
+        total, ok: okIds.size, nao_aplicavel: naIds.size, concluidas,
+        pct: total > 0 ? Math.round((concluidas / total) * 100) : 0,
+        pendentes: total - concluidas,
+        pendentes_lista: atvsHab.filter(a => !feita(a)).map(a => ({ id: a.id, nome: a.nome, grupo: a.grupo || 'Geral' })),
+        por_setor
+    };
+}
 
 const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -644,6 +687,9 @@ const server = http.createServer(async (req, res) => {
               return sendJson(res, 500, { erro: 'Erro ao criar colaborador' });
 
       const colab = novoColab.body[0];
+      // Conta nova já começa com as atividades padrão de cada setor; se falhar, a conta fica criada assim mesmo
+      try { await modeloPadrao.aplicarTudo(contaIdNova); }
+      catch (e) { console.error('[Modelo padrão] Falha ao preparar a conta', contaIdNova, '-', e.message); }
                                          return sendJson(res, 201, {
                                                  ok: true,
                                                  mensagem: 'Conta criada com sucesso!',
@@ -669,7 +715,7 @@ const server = http.createServer(async (req, res) => {
       const result = await sbFetch(
               'colaboradores?email=eq.' + encodeURIComponent(emailLower) +
               '&senha_hash=eq.' + encodeURIComponent(senhaHash) +
-              '&ativo=eq.1&select=id,nome,email,funcao,foto,conta_id,admin_conta,setor'
+              '&ativo=eq.1&select=id,nome,email,funcao,foto,conta_id,admin_conta,setor,setores,encarregado,setores_acompanha'
             );
 
       if (!result.body || result.body.length === 0)
@@ -712,7 +758,8 @@ const server = http.createServer(async (req, res) => {
               token: criarPasseColaborador(colab.id, senhaHash),
               colaborador: {
                         id: colab.id, nome: colab.nome, email: colab.email,
-                        funcao: colab.funcao, foto: colab.foto, admin: colab.admin_conta, setor: colab.setor || null
+                        funcao: colab.funcao, foto: colab.foto, admin: colab.admin_conta, setor: colab.setor || null,
+                        setores: setoresDe(colab), encarregado: colab.encarregado ? 1 : 0, setores_acompanha: listaSetores(colab.setores_acompanha)
               },
               conta: {
                         id: conta.id, tipo: conta.tipo, nome_empresa: conta.nome_empresa,
@@ -840,8 +887,8 @@ const server = http.createServer(async (req, res) => {
                                    // ================================================================
                                    if (pathname === '/api/colaboradores' && method === 'GET') {
                                          const q = contaId
-                                           ? 'colaboradores?conta_id=eq.' + contaId + '&select=id,nome,funcao,foto,ativo,email,admin_conta,setor&order=nome.asc'
-                                                 : 'colaboradores?select=id,nome,funcao,foto,ativo,email,admin_conta,setor&order=nome.asc';
+                                           ? 'colaboradores?conta_id=eq.' + contaId + '&select=id,nome,funcao,foto,ativo,email,admin_conta,setor,setores,encarregado,setores_acompanha&order=nome.asc'
+                                                 : 'colaboradores?select=id,nome,funcao,foto,ativo,email,admin_conta,setor,setores,encarregado,setores_acompanha&order=nome.asc';
                                          const r = await sbFetch(q);
                                          return sendJson(res, 200, r.body || []);
                                    }
@@ -897,7 +944,7 @@ const server = http.createServer(async (req, res) => {
     if (colaboradorMatch) {
           const id = colaboradorMatch[1];
           if (method === 'GET') {
-                  const r = await sbFetch('colaboradores?id=eq.' + id + '&select=id,nome,email,funcao,foto,admin_conta,conta_id,ativo');
+                  const r = await sbFetch('colaboradores?id=eq.' + id + '&select=id,nome,email,funcao,foto,admin_conta,conta_id,ativo,setor,setores,encarregado,setores_acompanha');
                   if (!r.body || !r.body[0]) return sendJson(res, 404, { erro: 'Não encontrado' });
                   const col = r.body[0];
                   const ceR = await sbFetch('colaborador_empresas?colaborador_id=eq.' + id + '&select=empresa_id');
@@ -907,7 +954,7 @@ const server = http.createServer(async (req, res) => {
                         const empR = await sbFetch('empresas?id=in.(' + empIds.join(',') + ')&ativo=eq.1&order=nome.asc');
                         empresas = empR.body || [];
                   }
-                  return sendJson(res, 200, { ...col, admin: col.admin_conta, empresas });
+                  return sendJson(res, 200, { ...col, admin: col.admin_conta, setores: setoresDe(col), setores_acompanha: listaSetores(col.setores_acompanha), empresas });
           }
           if (method === 'PUT' || method === 'PATCH') {
                   const body = await readBody(req);
@@ -917,7 +964,7 @@ const server = http.createServer(async (req, res) => {
                         body.admin_conta = body.admin ? 1 : 0; delete body.admin;
                   }
                   // Quem não é administrador edita o próprio perfil, mas não as permissões nem o email de login
-                  if (!sessao.admin_conta) { delete body.admin_conta; delete body.ativo; delete body.email; }
+                  if (!sessao.admin_conta) { delete body.admin_conta; delete body.ativo; delete body.email; delete body.setor; delete body.setores; delete body.encarregado; delete body.setores_acompanha; }
                   const erroColab = await prepararColaborador(body, id);
                   if (erroColab) return sendJson(res, 409, { erro: erroColab });
                   const r = await sbFetch('colaboradores?id=eq.' + id, { method: 'PATCH', body, prefer: 'return=minimal' });
@@ -963,6 +1010,7 @@ const server = http.createServer(async (req, res) => {
                                          if (contaId) body.conta_id = contaId;
                                          body.ativo = 1;
                                          if (body.com_movimento !== undefined) body.com_movimento = body.com_movimento ? 1 : 0;
+                                         if (body.setores !== undefined) body.setores = listaSetores(body.setores).length ? [...new Set(listaSetores(body.setores))] : null;
                                          const r = await sbFetch('empresas', { method: 'POST', body, prefer: 'return=representation' });
                                          if (r.status >= 400) return sendJson(res, 400, { erro: (r.body && (r.body.message || r.body.details)) || 'Erro ao salvar empresa' });
                                          return sendJson(res, 201, r.body && r.body[0] ? r.body[0] : {});
@@ -978,6 +1026,7 @@ const server = http.createServer(async (req, res) => {
           }
           if (method === 'PUT' || method === 'PATCH') {
                   const body = await readBody(req);
+                  if (body.setores !== undefined) body.setores = listaSetores(body.setores).length ? [...new Set(listaSetores(body.setores))] : null;
                   const r = await sbFetch('empresas?id=eq.' + id, { method: 'PATCH', body });
                   if (r.status >= 400) {
                         console.error('[Empresas] Falha ao atualizar empresa', id, '-', JSON.stringify(r.body));
@@ -1022,6 +1071,26 @@ const server = http.createServer(async (req, res) => {
                                                return sendJson(res, 400, { erro: (r.body && r.body.message) || 'Erro ao salvar configuração' });
                                          }
                                          return sendJson(res, 200, { ok: true });
+                                   }
+
+                                   // ================================================================
+                                   // MODELO PADRÃO (atividades sugeridas de cada setor)
+                                   // ================================================================
+                                   if (pathname === '/api/modelo-padrao' && method === 'GET') {
+                                         return sendJson(res, 200, modeloPadrao.resumo());
+                                   }
+
+                                   if (pathname === '/api/modelo-padrao/aplicar' && method === 'POST') {
+                                         if (!sessao.admin_conta) return sendJson(res, 403, { erro: 'Apenas administradores podem carregar as atividades padrão' });
+                                         const body = await readBody(req);
+                                         try {
+                                               const r = await modeloPadrao.aplicar(contaId, body.setor);
+                                               if (!r) return sendJson(res, 404, { erro: 'Não há atividades padrão para este setor' });
+                                               return sendJson(res, 200, r);
+                                         } catch (e) {
+                                               console.error('[Modelo padrão] Falha ao aplicar', body.setor, '-', e.message);
+                                               return sendJson(res, 500, { erro: 'Não foi possível carregar as atividades padrão: ' + e.message });
+                                         }
                                    }
 
                                    // ================================================================
@@ -1146,17 +1215,26 @@ const server = http.createServer(async (req, res) => {
           const eId = empAtivListM[1];
           if (method === 'GET') {
                   const cidQ = contaId ? '&conta_id=eq.' + contaId : '';
-                  const [ativsR, easR] = await Promise.all([
+                  const [ativsR, easR, empR, grupos] = await Promise.all([
                         sbFetch('atividades?ativo=eq.1' + cidQ + '&order=grupo.asc,nome.asc'),
-                        sbFetch('empresa_atividades?empresa_id=eq.' + eId)
+                        sbFetch('empresa_atividades?empresa_id=eq.' + eId),
+                        sbFetch('empresas?id=eq.' + eId + '&select=id,setores'),
+                        setoresConta.gruposDaConta(contaId)
                   ]);
+                  const emp = (empR.body && empR.body[0]) || {};
                   const eaMap = {};
                   (easR.body || []).forEach(ea => { eaMap[ea.atividade_id] = ea.habilitada; });
-                  const lista = (ativsR.body || []).map(a => ({
-                        atividade_id: a.id, codigo: a.codigo || '', nome: a.nome,
-                        descricao: a.descricao || '', grupo: a.grupo || 'Geral', ativo: a.ativo,
-                        habilitada: eaMap[a.id] !== undefined ? eaMap[a.id] : 1
-                  }));
+                  // ?todas=1: tela de habilitar atividades por empresa, que precisa ver tudo.
+                  // Sem ele, só vem o que a empresa contrata e o que quem pediu pode ver.
+                  const visao = parsed.query.todas ? null : visaoDe(sessao);
+                  const lista = (ativsR.body || [])
+                        .filter(a => parsed.query.todas || setoresConta.atividadeConta(a, emp, grupos, visao))
+                        .map(a => ({
+                              atividade_id: a.id, codigo: a.codigo || '', nome: a.nome,
+                              descricao: a.descricao || '', grupo: a.grupo || 'Geral', ativo: a.ativo,
+                              setor: setoresConta.setorDaAtividade(a, grupos).nome,
+                              habilitada: eaMap[a.id] !== undefined ? eaMap[a.id] : 1
+                        }));
                   return sendJson(res, 200, lista);
           }
     }
@@ -1222,28 +1300,24 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/status/anual' && method === 'GET') {
                                          const ano = parseInt(parsed.query.ano) || new Date().getFullYear();
                                          const cidQ = contaId ? '&conta_id=eq.' + contaId : '';
-                                         const [empR, ativsR, easR, histR] = await Promise.all([
-                                               sbFetch('empresas?ativo=eq.1' + cidQ + '&select=id,nome,codigo_interno&order=nome.asc'),
+                                         const [empR, ativsR, easR, histR, grupos] = await Promise.all([
+                                               sbFetch('empresas?ativo=eq.1' + cidQ + '&select=id,nome,codigo_interno,setores&order=nome.asc'),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=id,nome,grupo'),
                                                sbFetch('empresa_atividades?select=*'),
-                                               sbFetch('historico?periodo=like.*%2F' + ano + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=empresa_id,periodo,atividade_id,status')
+                                               sbFetch('historico?periodo=like.*%2F' + ano + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=empresa_id,periodo,atividade_id,status'),
+                                               setoresConta.gruposDaConta(contaId)
                                          ]);
-                                         const emps = empR.body || [], ativs = ativsR.body || [], eas = easR.body || [], hist = histR.body || [];
+                                         const emps = empR.body || [], ativs = ativsR.body || [], hist = histR.body || [];
+                                         const eaPorEmp = agruparHabilitacoes(easR.body || []);
+                                         const visao = visaoDe(sessao);
                                          const meses = [];
                                          for (let m = 1; m <= 12; m++) meses.push(String(m).padStart(2, '0') + '/' + ano);
                                          const resultado = emps.map(emp => {
-                                               const eaMap = {};
-                                               eas.filter(ea => ea.empresa_id === emp.id).forEach(ea => { eaMap[ea.atividade_id] = ea.habilitada; });
-                                               const atvsHab = ativs.filter(a => eaMap[a.id] !== 0);
                                                const porMes = {};
                                                for (const per of meses) {
                                                      const eHist = hist.filter(h => h.empresa_id === emp.id && h.periodo === per);
-                                                     const okIds = new Set(eHist.filter(h => h.status === 'OK').map(h => h.atividade_id));
-                                                     const naIds = new Set(eHist.filter(h => h.status === 'Não Aplicável').map(h => h.atividade_id));
-                                                     const total = atvsHab.length, concluidas = new Set([...okIds, ...naIds]).size;
-                                                     const pct = total > 0 ? Math.round((concluidas / total) * 100) : 0;
-                                                     const pendentes_lista = atvsHab.filter(a => !okIds.has(a.id) && !naIds.has(a.id)).map(a => ({ id: a.id, nome: a.nome, grupo: a.grupo || 'Geral' }));
-                                                     porMes[per] = { total, concluidas, pct, pendentes: total - concluidas, pendentes_lista };
+                                                     const { total, concluidas, pct, pendentes, pendentes_lista } = calcularEmpresa(emp, ativs, eaPorEmp[emp.id], eHist, grupos, visao);
+                                                     porMes[per] = { total, concluidas, pct, pendentes, pendentes_lista };
                                                }
                                                return { empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '' }, meses: porMes };
                                          });
@@ -1378,40 +1452,39 @@ const server = http.createServer(async (req, res) => {
                                    if (pathname === '/api/status/geral' && method === 'GET') {
                                          const periodo = parsed.query.periodo || '';
                                          const cidQ = contaId ? '&conta_id=eq.' + contaId : '';
-                                         const [colsR, empR, ativsR, easR, histR, cesR] = await Promise.all([
-                                               sbFetch('colaboradores?ativo=eq.1' + cidQ + '&select=id,nome,funcao,foto,admin_conta'),
+                                         const [colsR, empR, ativsR, easR, histR, cesR, grupos] = await Promise.all([
+                                               sbFetch('colaboradores?ativo=eq.1' + cidQ + '&select=id,nome,funcao,foto,admin_conta,setor,setores,encarregado'),
                                                sbFetch('empresas?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('empresa_atividades?select=*'),
                                                sbFetch('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
-                                               sbFetch('colaborador_empresas?select=*')
+                                               sbFetch('colaborador_empresas?select=*'),
+                                               setoresConta.gruposDaConta(contaId)
                                          ]);
                                          const cols = colsR.body || [], emps = empR.body || [], ativs = ativsR.body || [];
-                                         const eas = easR.body || [], hist = histR.body || [], ces = cesR.body || [];
-                                         function calcEmpresas(empresas) {
-                                               return empresas.map(emp => {
-                                                     const eaMap = {};
-                                                     eas.filter(ea => ea.empresa_id === emp.id).forEach(ea => { eaMap[ea.atividade_id] = ea.habilitada; });
-                                                     const atvsHab = ativs.filter(a => eaMap[a.id] !== 0);
-                                                     const eHist = hist.filter(h => h.empresa_id === emp.id);
-                                                     const okIds = new Set(eHist.filter(h => h.status === 'OK').map(h => h.atividade_id));
-                                                     const naIds = new Set(eHist.filter(h => h.status === 'Não Aplicável').map(h => h.atividade_id));
-                                                     const total = atvsHab.length, concluidas = new Set([...okIds, ...naIds]).size;
-                                                     const pct = total > 0 ? Math.round((concluidas / total) * 100) : 0;
-                                                     const pendentes_lista = atvsHab.filter(a => !okIds.has(a.id) && !naIds.has(a.id)).map(a => ({ id: a.id, nome: a.nome, grupo: a.grupo || 'Geral' }));
-                                                     return { empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '', regime_tributario: emp.regime_tributario || '' }, total, ok: okIds.size, nao_aplicavel: naIds.size, concluidas, pct, pendentes: total - concluidas, pendentes_lista };
-                                               });
-                                         }
-                                         const porColaborador = cols.map(col => {
+                                         const hist = histR.body || [], ces = cesR.body || [];
+                                         const eaPorEmp = agruparHabilitacoes(easR.body || []);
+                                         const visao = visaoDe(sessao);
+                                         const calcEmpresas = (empresas, v) => empresas.map(emp =>
+                                               calcularEmpresa(emp, ativs, eaPorEmp[emp.id], hist.filter(h => h.empresa_id === emp.id), grupos, v));
+                                         // Administrador vê a equipe toda; encarregado, quem trabalha nos setores que ele vê; os demais, só a si
+                                         const visiveis = cols.filter(col => {
+                                               if (sessao.admin_conta || col.id === sessao.id) return true;
+                                               if (!sessao.encarregado) return false;
+                                               const t = trabalhoDe(col);
+                                               return !visao || !t || [...t].some(st => visao.has(st));
+                                         });
+                                         const porColaborador = visiveis.map(col => {
                                                const empIds = ces.filter(ce => ce.colaborador_id === col.id).map(ce => ce.empresa_id);
                                                const colEmps = emps.filter(e => empIds.includes(e.id));
-                                               const empDetalhe = calcEmpresas(colEmps).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
+                                               // O % de cada pessoa conta só os setores dela (e, para o encarregado, só os que ele vê)
+                                               const empDetalhe = calcEmpresas(colEmps, intersecao(visao, trabalhoDe(col))).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
                                                const totalAtv = empDetalhe.reduce((s, e) => s + e.total, 0);
                                                const concluidasT = empDetalhe.reduce((s, e) => s + e.concluidas, 0);
                                                const pct = totalAtv > 0 ? Math.round((concluidasT / totalAtv) * 100) : 0;
-                                               return { colaborador: { id: col.id, nome: col.nome, funcao: col.funcao || '', admin: !!col.admin_conta, foto: col.foto || null }, empresas: empDetalhe, total_empresas: colEmps.length, total_atividades: totalAtv, concluidas: concluidasT, pct };
+                                               return { colaborador: { id: col.id, nome: col.nome, funcao: col.funcao || '', admin: !!col.admin_conta, encarregado: !!col.encarregado, setores: setoresDe(col), foto: col.foto || null }, empresas: empDetalhe, total_empresas: colEmps.length, total_atividades: totalAtv, concluidas: concluidasT, pct };
                                          }).filter(r => r.total_empresas > 0).sort((a, b) => b.pct - a.pct);
-                                         const geralEmpresas = calcEmpresas(emps).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
+                                         const geralEmpresas = calcEmpresas(emps, visao).sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome));
                                          return sendJson(res, 200, { colaboradores: porColaborador, geral: geralEmpresas });
                                    }
 
@@ -1419,31 +1492,27 @@ const server = http.createServer(async (req, res) => {
                                          const nomeCol = parsed.query.colaborador, periodo = parsed.query.periodo || '';
                                          if (!nomeCol) return sendJson(res, 200, []);
                                          const cidQ = contaId ? '&conta_id=eq.' + contaId : '';
-                                         const colR = await sbFetch('colaboradores?nome=ilike.' + encodeURIComponent(nomeCol.trim()) + cidQ + '&ativo=eq.1&select=id,nome&limit=1');
+                                         const colR = await sbFetch('colaboradores?nome=ilike.' + encodeURIComponent(nomeCol.trim()) + cidQ + '&ativo=eq.1&select=id,nome,setor,setores&limit=1');
                                          if (!colR.body || !colR.body[0]) return sendJson(res, 200, []);
                                          const col = colR.body[0];
+                                         if (!sessao.admin_conta && !sessao.encarregado && col.id !== sessao.id) return sendJson(res, 200, []);
                                          const cesR = await sbFetch('colaborador_empresas?colaborador_id=eq.' + col.id + '&select=empresa_id');
                                          const empIds = (cesR.body || []).map(ce => ce.empresa_id);
                                          if (!empIds.length) return sendJson(res, 200, []);
                                          const empQ = 'empresas?id=in.(' + empIds.join(',') + ')&ativo=eq.1&order=nome.asc';
-                                         const [empR, ativsR, easR, histR] = await Promise.all([
+                                         const [empR, ativsR, easR, histR, grupos] = await Promise.all([
                                                sbFetch(empQ),
                                                sbFetch('atividades?ativo=eq.1' + cidQ + '&select=*'),
                                                sbFetch('empresa_atividades?select=*'),
-                                               sbFetch('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*')
+                                               sbFetch('historico?periodo=eq.' + encodeURIComponent(periodo) + (contaId ? '&conta_id=eq.' + contaId : '') + '&select=*'),
+                                               setoresConta.gruposDaConta(contaId)
                                          ]);
-                                         const emps = empR.body || [], ativs = ativsR.body || [], eas = easR.body || [], hist = histR.body || [];
+                                         const emps = empR.body || [], ativs = ativsR.body || [], hist = histR.body || [];
+                                         const eaPorEmp = agruparHabilitacoes(easR.body || []);
+                                         const v = intersecao(visaoDe(sessao), trabalhoDe(col));
                                          const resultado = emps.map(emp => {
-                                               const eaMap = {};
-                                               eas.filter(ea => ea.empresa_id === emp.id).forEach(ea => { eaMap[ea.atividade_id] = ea.habilitada; });
-                                               const atvsHab = ativs.filter(a => eaMap[a.id] !== 0);
-                                               const eHist = hist.filter(h => h.empresa_id === emp.id);
-                                               const okIds = new Set(eHist.filter(h => h.status === 'OK').map(h => h.atividade_id));
-                                               const naIds = new Set(eHist.filter(h => h.status === 'Não Aplicável').map(h => h.atividade_id));
-                                               const total = atvsHab.length, concluidas = new Set([...okIds, ...naIds]).size;
-                                               const pct = total > 0 ? Math.round((concluidas / total) * 100) : 0;
-                                               const pendentes_lista = atvsHab.filter(a => !okIds.has(a.id) && !naIds.has(a.id)).map(a => ({ id: a.id, nome: a.nome, grupo: a.grupo || 'Geral' }));
-                                               return { empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '' }, total, ok: okIds.size, nao_aplicavel: naIds.size, concluidas, pct, pendentes: total - concluidas, pendentes_lista };
+                                               const { por_setor, ...r } = calcularEmpresa(emp, ativs, eaPorEmp[emp.id], hist.filter(h => h.empresa_id === emp.id), grupos, v);
+                                               return { ...r, empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '' } };
                                          });
                                          return sendJson(res, 200, resultado.sort((a, b) => a.empresa.nome.localeCompare(b.empresa.nome)));
                                    }
