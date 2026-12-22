@@ -1479,3 +1479,26 @@ body {
 .ste-alerta em { margin-left: auto; font-style: normal; font-weight: 700; }
 .ste-alerta:hover { background: #fee2e2; }
 .ste-alerta.ok { border-color: #bbf7d0; background: #f0fdf4; color: #166534; cursor: default; }
+
+/* ── Status Geral: topo ── */
+.stg-anel { width: 100px; height: 100px; }
+.stg-regua { height: 72px; }
+.stg-regua .ste-barra { width: 16px; height: 50px; }
+.stg-numeros { display: flex; gap: 8px; }
+.stg-numeros div { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 78px; padding: 8px 10px; border-radius: 12px; background: #f8fafc; border: 1px solid #eef2f7; }
+.stg-numeros strong { font-size: 1.25rem; font-weight: 800; color: #1e293b; line-height: 1.1; }
+.stg-numeros span { font-size: 0.68rem; color: #64748b; text-align: center; margin-top: 2px; }
+.stg-alerta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e2e8f0; }
+.stg-alerta-setor { font: inherit; font-size: 0.82rem; color: #991b1b; background: #fef2f2; border: 1px solid #fecaca; border-radius: 20px; padding: 5px 12px; cursor: pointer; }
+.stg-alerta-setor:hover { background: #fee2e2; }
+.stg-alerta-rot { font-size: 0.78rem; color: #64748b; margin-left: 6px; }
+.stg-emp-chip { font: inherit; font-size: 0.8rem; color: #334155; background: #fff; border: 1px solid #e2e8f0; border-radius: 20px; padding: 4px 11px; cursor: pointer; }
+.stg-emp-chip:hover { border-color: #93c5fd; background: #eff6ff; }
+.stg-ok { font-size: 0.84rem; font-weight: 700; color: #15803d; }
+.stg-limpar { font: inherit; font-size: 0.72rem; font-weight: 600; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 20px; padding: 1px 9px; margin-left: 6px; cursor: pointer; vertical-align: middle; }
+.stg-setores { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+.stg-setor { text-align: left; font: inherit; background: #fff; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.stg-setor:hover { border-color: #93c5fd; }
+.stg-setor.ativo { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.18); background: #f8fbff; }
+.stg-setor-topo { display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
+.stg-setor-info { font-size: 0.72rem; color: #64748b; margin-top: 4px; }

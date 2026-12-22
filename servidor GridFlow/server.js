@@ -1333,8 +1333,8 @@ const server = http.createServer(async (req, res) => {
                                                const porMes = {};
                                                for (const per of meses) {
                                                      const eHist = hist.filter(h => h.empresa_id === emp.id && h.periodo === per);
-                                                     const { total, concluidas, pct, pendentes, pendentes_lista } = calcularEmpresa(emp, ativs, eaPorEmp[emp.id], eHist, grupos, visao);
-                                                     porMes[per] = { total, concluidas, pct, pendentes, pendentes_lista };
+                                                     const { total, concluidas, pct, pendentes, pendentes_lista, por_setor } = calcularEmpresa(emp, ativs, eaPorEmp[emp.id], eHist, grupos, visao);
+                                                     porMes[per] = { total, concluidas, pct, pendentes, pendentes_lista, por_setor };
                                                }
                                                return { empresa: { id: emp.id, nome: emp.nome, codigo_interno: emp.codigo_interno || '' }, meses: porMes };
                                          });

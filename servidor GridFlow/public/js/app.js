@@ -3968,7 +3968,11 @@ class GridFlowApp {
     const el = document.getElementById('status-main-content');
     if (el && !silencioso) el.innerHTML = '<div class="loading"></div>';
     try {
-      this._statusData = await this.api(`/api/status/geral?periodo=${encodeURIComponent(this.periodo)}`);
+      const anoStatus = (this.periodo || '').split('/')[1] || new Date().getFullYear();
+      [this._statusData, this._statusAnoResumo] = await Promise.all([
+        this.api(`/api/status/geral?periodo=${encodeURIComponent(this.periodo)}`),
+        this.api(`/api/status/anual?ano=${anoStatus}`).catch(() => null)
+      ]);
       // Quem está aberto passa a usar os dados recém-carregados, e não os do mês anterior
       const { geral, colaboradores } = this._statusData;
       if (this._statusEmpresaDetalhe) this._statusEmpresaDetalhe = geral.find(e => e.empresa.id === this._statusEmpresaDetalhe.empresa.id) || null;
@@ -4003,81 +4007,124 @@ class GridFlowApp {
     return '#e74c3c';
   }
 
+  _irParaPeriodo(p) {
+    if (!p || p === this.periodo) return;
+    this.periodo = p;
+    localStorage.setItem('gridflow_periodo', p);
+    const d = document.getElementById('periodo-display');
+    if (d) d.textContent = p;
+    this.atualizarConteudo();
+  }
+
+  // Topo do Status Geral: anel do mês, régua do ano, números, alerta e setores (que filtram as empresas)
   _renderStatusSummary() {
     const summaryEl = document.getElementById('status-summary-area');
     if (!summaryEl || !this._statusData) return;
     const { colaboradores, geral } = this._statusData;
-    const totalAtv  = geral.reduce((s, e) => s + e.total, 0);
-    const totalConc = geral.reduce((s, e) => s + e.concluidas, 0);
-    const pctGeral  = totalAtv > 0 ? Math.round((totalConc / totalAtv) * 100) : 0;
-    const cor = this._statusColor(pctGeral);
+    const nomeMes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    const viewEmp = this._statusView !== 'colaboradores';
 
-    const icoEmp   = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#4a5568" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>`;
-    const icoCol   = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
-    const icoChk   = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3498db" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`;
-    const icoTrend = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`;
-    const icoOk    = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#27ae60" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-
-    let cards;
-    if (this._statusView === 'colaboradores') {
-      cards = [
-        { ico: icoEmp,   icoClass: '',       value: geral.length,              label: 'Empresas',          valColor: '#2d3748' },
-        { ico: icoCol,   icoClass: 'purple', value: colaboradores.length,      label: 'Colaboradores',     valColor: '#2d3748' },
-        { ico: icoChk,   icoClass: 'blue',   value: `${totalConc}/${totalAtv}`,label: 'Atividades feitas', valColor: '#3498db' },
-        { ico: icoTrend, icoClass: 'pink',   value: `${pctGeral}%`,            label: 'Progresso geral',   valColor: cor       },
-      ];
-    } else {
-      const completas = geral.filter(e => e.pct === 100).length;
-      cards = [
-        { ico: icoEmp,   icoClass: '',       value: geral.length,              label: 'Total empresas',    valColor: '#2d3748' },
-        { ico: icoOk,    icoClass: 'green',  value: completas,                 label: '100% concluídas',   valColor: '#27ae60' },
-        { ico: icoChk,   icoClass: 'blue',   value: `${totalConc}/${totalAtv}`,label: 'Feitas',            valColor: '#3498db' },
-        { ico: icoTrend, icoClass: 'pink',   value: `${pctGeral}%`,            label: 'Progresso geral',   valColor: cor       },
-      ];
-    }
-
-    summaryEl.innerHTML = `
-      <div class="card status-summary-card">
-        <div class="status-summary-cards">
-          ${cards.map(c => `
-            <div class="summary-stat">
-              <div class="summary-stat-ico ${c.icoClass}">${c.ico}</div>
-              <div class="summary-stat-value" style="color:${c.valColor}">${c.value}</div>
-              <div class="summary-stat-label">${c.label}</div>
-            </div>`).join('')}
-        </div>
-        <div class="status-progress-label">Progresso geral (${pctGeral}%)</div>
-        <div class="status-progress-track">
-          <div class="status-progress-fill" style="width:${pctGeral}%;background:${cor}"></div>
-        </div>
-        ${this._statusPorSetorHtml(geral)}
-      </div>`;
-  }
-
-  // Progresso separado por setor (só aparece quando há mais de um setor no que a pessoa vê)
-  _statusPorSetorHtml(geral) {
     const soma = {};
     geral.forEach(e => Object.entries(e.por_setor || {}).forEach(([s, v]) => {
       const t = soma[s] ||= { total: 0, concluidas: 0 };
       t.total += v.total; t.concluidas += v.concluidas;
     }));
     const setores = Object.keys(soma).sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || a.localeCompare(b));
-    if (setores.length < 2) return '';
-    return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:14px">
-      ${setores.map(s => {
-        const { total, concluidas } = soma[s];
-        const pct = total ? Math.round(concluidas / total * 100) : 0, cor = this._statusColor(pct);
-        return `<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff">
-          <div style="display:flex;justify-content:space-between;font-size:0.8rem;font-weight:700;color:#2d3748">
-            <span>${_txt(s || 'Sem setor')}</span><span style="color:${cor}">${pct}%</span>
+    if (this._statusSetor != null && !(this._statusSetor in soma)) this._statusSetor = null;
+    const sel = viewEmp ? (this._statusSetor ?? null) : null;
+    const nomeSetor = s => s || 'Sem setor';
+    const valorDe = e => sel === null ? e : (e.por_setor?.[sel] || { total: 0, concluidas: 0 });
+
+    const totalAtv  = geral.reduce((t, e) => t + valorDe(e).total, 0);
+    const totalConc = geral.reduce((t, e) => t + valorDe(e).concluidas, 0);
+    const pctGeral  = totalAtv ? Math.round(totalConc / totalAtv * 100) : 0;
+    const cor = this._statusColor(pctGeral);
+    const empsComAtv = geral.filter(e => valorDe(e).total > 0);
+    const completas  = empsComAtv.filter(e => valorDe(e).concluidas === valorDe(e).total).length;
+
+    // Régua: % de cada mês do ano, somando as empresas (e o setor escolhido)
+    const mesSel = parseInt((this.periodo || '').split('/')[0]) || 12;
+    const anual = this._statusAnoResumo;
+    const regua = anual?.meses ? `
+      <div class="ste-regua stg-regua" title="% feito em cada mês — clique para ir ao mês">
+        ${anual.meses.map((per, k) => {
+          let t = 0, c = 0;
+          anual.empresas.forEach(e => {
+            const m = e.meses[per]; if (!m) return;
+            const v = sel === null ? m : (m.por_setor?.[sel] || { total: 0, concluidas: 0 });
+            t += v.total; c += v.concluidas;
+          });
+          const p = t ? Math.round(c / t * 100) : 0, futuro = k + 1 > mesSel;
+          return `<button type="button" class="ste-mes${per === this.periodo ? ' atual' : ''}${futuro ? ' futuro' : ''}" data-ir-periodo="${per}" title="${nomeMes[k]}: ${futuro ? 'a vencer' : p + '% feito'}">
+            <span class="ste-barra"><i style="height:${futuro ? 0 : Math.max(p, 4)}%;background:${futuro ? 'transparent' : this._statusColor(p)}"></i></span>
+            <span class="ste-mes-nome">${nomeMes[k].slice(0, 1)}</span>
+          </button>`;
+        }).join('')}
+      </div>` : '';
+
+    const R = 40, CIRC = 2 * Math.PI * R;
+    const numeros = viewEmp
+      ? [[empsComAtv.length, 'empresas'], [completas, '100% concluídas'], [totalAtv - totalConc, 'atividades faltam']]
+      : [[colaboradores.length, 'colaboradores'], [geral.length, 'empresas'], [totalAtv - totalConc, 'atividades faltam']];
+
+    // Alerta: setor mais atrasado e as empresas mais atrasadas
+    const pctDe = v => v.total ? Math.round(v.concluidas / v.total * 100) : 100;
+    const piorSetor = sel === null && setores.length > 1
+      ? setores.filter(s => soma[s].total).sort((a, b) => pctDe(soma[a]) - pctDe(soma[b]))[0] : undefined;
+    const piores = empsComAtv.filter(e => pctDe(valorDe(e)) < 100)
+      .sort((a, b) => pctDe(valorDe(a)) - pctDe(valorDe(b))).slice(0, 3);
+    const alerta = (piorSetor !== undefined || piores.length) ? `
+      <div class="stg-alerta">
+        ${piorSetor !== undefined ? `<button type="button" class="stg-alerta-setor" data-setor-filtro="${_txt(piorSetor)}">⚠ Mais atrasado: <strong>${_txt(nomeSetor(piorSetor))}</strong> ${pctDe(soma[piorSetor])}% · ${soma[piorSetor].total - soma[piorSetor].concluidas} faltam</button>` : ''}
+        ${piores.length ? `<span class="stg-alerta-rot">Empresas mais atrasadas${sel !== null ? ' em ' + _txt(nomeSetor(sel)) : ''}:</span>
+          ${piores.map(e => `<button type="button" class="stg-emp-chip" data-emp-detalhe="${e.empresa.id}">${_txt(e.empresa.nome)} <b style="color:${this._statusColor(pctDe(valorDe(e)))}">${pctDe(valorDe(e))}%</b></button>`).join('')}` : ''}
+      </div>` : `<div class="stg-alerta"><span class="stg-ok">✓ Tudo em dia em ${this.periodo}</span></div>`;
+
+    const cardSetor = s => {
+      const v = soma[s], p = pctDe(v), c = this._statusColor(p);
+      return `<button type="button" class="stg-setor${sel === s ? ' ativo' : ''}" data-setor-filtro="${_txt(s)}">
+        <div class="stg-setor-topo"><span>${_txt(nomeSetor(s))}</span><strong style="color:${c}">${p}%</strong></div>
+        <div class="status-progress-track"><div class="status-progress-fill" style="width:${p}%;background:${c}"></div></div>
+        <div class="stg-setor-info">${v.concluidas}/${v.total} atividades</div>
+      </button>`;
+    };
+
+    summaryEl.innerHTML = `
+      <div class="card status-summary-card ste-cab">
+        <div class="ste-topo">
+          <div class="ste-anel stg-anel">
+            <svg width="100" height="100" viewBox="0 0 100 100" style="transform:rotate(-90deg)">
+              <circle cx="50" cy="50" r="${R}" fill="none" stroke="#edf2f7" stroke-width="10"/>
+              <circle cx="50" cy="50" r="${R}" fill="none" stroke="${cor}" stroke-width="10" stroke-linecap="round"
+                stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${(CIRC * (1 - pctGeral / 100)).toFixed(2)}"/>
+            </svg>
+            <div class="ste-anel-txt"><strong style="color:${cor};font-size:1.45rem">${pctGeral}%</strong><span>${this.periodo}</span></div>
           </div>
-          <div style="height:6px;background:#edf2f7;border-radius:4px;margin:6px 0 4px;overflow:hidden">
-            <div style="height:100%;width:${pct}%;background:${cor}"></div>
+          <div class="ste-id">
+            <div class="ste-nome">${sel === null ? 'Progresso geral' : _txt(nomeSetor(sel))}${sel !== null ? ' <button type="button" class="stg-limpar" data-setor-filtro="__todos__">× todos os setores</button>' : ''}</div>
+            <div style="font-size:0.84rem;color:#64748b;margin-top:4px"><strong style="color:#1e293b">${totalConc}</strong> de ${totalAtv} atividades feitas em ${nomeMes[mesSel - 1].toLowerCase()}</div>
           </div>
-          <div style="font-size:0.72rem;color:#718096">${concluidas}/${total} atividades</div>
-        </div>`;
-      }).join('')}
-    </div>`;
+          ${regua}
+          <div class="stg-numeros">${numeros.map(([v, l]) => `<div><strong>${v}</strong><span>${l}</span></div>`).join('')}</div>
+        </div>
+        ${alerta}
+        ${setores.length > 1 ? `<div class="stg-setores">${setores.map(cardSetor).join('')}</div>` : ''}
+      </div>`;
+
+    summaryEl.querySelectorAll('[data-ir-periodo]').forEach(b => b.addEventListener('click', () => this._irParaPeriodo(b.dataset.irPeriodo)));
+    summaryEl.querySelectorAll('[data-setor-filtro]').forEach(b => b.addEventListener('click', () => {
+      if (!viewEmp) { this._statusView = 'empresas'; document.querySelectorAll('.btn-status-view').forEach(x => x.classList.toggle('active', x.dataset.view === 'empresas')); }
+      const v = b.dataset.setorFiltro;
+      this._statusSetor = v === '__todos__' || this._statusSetor === v ? null : v;
+      this._renderStatusContent();
+    }));
+    summaryEl.querySelectorAll('[data-emp-detalhe]').forEach(b => b.addEventListener('click', () => {
+      const emp = geral.find(e => e.empresa.id === parseInt(b.dataset.empDetalhe));
+      if (!emp) return;
+      if (sel !== null) { this._stEmpSetor = sel; this._stEmpSetorDe = emp.empresa.id; }
+      this._statusEmpresaDetalhe = emp;
+      this._renderStatusContent();
+    }));
   }
 
   _renderStatusColaboradores() {
@@ -4258,7 +4305,15 @@ class GridFlowApp {
     const regime = this._statusRegime || '';
     const CIRC = 201.06;
 
-    let filtered = geral;
+    // Com um setor escolhido no topo, cada empresa mostra o % só dele, da mais atrasada para a mais adiantada
+    const sel = this._statusSetor ?? null;
+    let filtered = sel === null ? geral : geral
+      .map(e => {
+        const v = e.por_setor?.[sel] || { total: 0, concluidas: 0 };
+        return { ...e, total: v.total, concluidas: v.concluidas, pendentes: v.total - v.concluidas, pct: v.total ? Math.round(v.concluidas / v.total * 100) : 0 };
+      })
+      .filter(e => e.total > 0)
+      .sort((a, b) => a.pct - b.pct || a.empresa.nome.localeCompare(b.empresa.nome));
     if (search) filtered = filtered.filter(e =>
       e.empresa.nome.toLowerCase().includes(search) ||
       String(e.empresa.codigo_interno).includes(search)
@@ -4316,6 +4371,7 @@ class GridFlowApp {
         const empId = parseInt(card.dataset.empid);
         const empData = this._statusData.geral.find(e => e.empresa.id === empId);
         if (empData) {
+          if (sel !== null) { this._stEmpSetor = sel; this._stEmpSetorDe = empId; }
           this._statusEmpresaDetalhe = empData;
           this._renderStatusContent();
         }
